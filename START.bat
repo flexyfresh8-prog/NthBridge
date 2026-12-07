@@ -463,7 +463,13 @@ if errorlevel 1 (
     echo        This is a normal run. To add the native one later:
     echo          START.bat build
 ) else (
-    echo        Compiled capture module found, it will be loaded
+    echo        Compiled capture module found, verifying it loads ...
+    "%PYEXE%" tools\verify_native.py >nul 2>nul
+    if errorlevel 1 (
+        echo        [warn] The DLL exists but did not load; using the ctypes backend
+    ) else (
+        echo        Native capture module loads correctly
+    )
 )
 echo.
 goto :eof
