@@ -47,7 +47,7 @@ completion.
 | `nthbridge/ui/bridge.py` | 372 | QObject bridge, thread hop, snapshot conversion |
 | `nthbridge/ui/qml/NthBridge/*.qml` | 2646 | 19 components, three presentation modes |
 | `native/src/nthbridge_input.cpp` | 515 | Raw Input, ring buffer, panic detection, watchdog |
-| `tests/` | — | 123 tests, 1 skipped off Windows |
+| `tests/` | — | 132 tests, 1 skipped off Windows |
 | `tools/` | — | build, probe, validate, benchmark, preview, dep check |
 
 ### Key decisions
@@ -98,6 +98,7 @@ never starts on connect, whatever the settings say
 | Engine safety | Start refused when unencrypted/unsubscribed, panic key never forwarded, release on stop, watchdog -> emergency stop, `None` stays `None` in the snapshot |
 | Capture | Wire format round-trip, replay ordering and pacing, callback exception isolation, backend selection reason |
 | UI | Rendered headlessly in five states, inspected for clipping, contrast and elisions (`docs/screens/`) |
+| Bumble API surface | 9 tests over the virtual controller: the probe initialises it and reads version/address/features, the peripheral opens and advertises, and every `Device`/`Connection` call the code makes is checked against the installed 0.0.236 |
 | C++ | `g++ -std=c++17 -fsyntax-only` against a hand-written Windows API stub |
 
 `docs/benchmark.json` holds the numbers quoted below.
@@ -238,6 +239,22 @@ scheduling, not from the algorithm.
 - Restoring Windows Bluetooth: `docs/DRIVER_RESTORE.md`. Do not "fix" HCI
   failures by reinstalling the driver; the binding is almost always intact and
   something else is holding the radio.
+- **Bumble's API is not stable.** The installed release is pinned to 0.0.236 and
+  the code must be written against that release, not against memory of the docs.
+  In 0.0.236 there is no `Device.create()`; construct through
+  `Device.with_hci(...)` (probe) or `Device.from_config_with_hci(config, source,
+  sink)` (peripheral). `Host()` takes `(source, sink)`, not a `Device`.
+  `local_version` is `HCI_Read_Local_Version_Information_ReturnParameters`
+  (fields: `company_identifier`, `hci_version`, ...), `Appearance` needs
+  `from_int()`, advertising data lives on `core.AdvertisingData`, and
+  `Device.disconnect()` requires an HCI reason code whose enum members end in
+  `_ERROR`. `tests/test_bumble_api_compat.py` fails when one of these drifts.
+- **Two different failures, two different messages.** A transport that will not
+  open is a driver/binding/permission problem and `hci_probe.py` exits 2 with
+  WinUSB advice. An `AttributeError`/`TypeError` on a Bumble class means the
+  installed package does not match this code: the probe exits 4, the peripheral
+  raises `BumbleApiError`, and both say explicitly that the driver is not at
+  fault. Never widen the driver message to cover a Python error.
 
 ## 10. The bootstrap script
 

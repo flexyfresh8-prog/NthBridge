@@ -50,7 +50,10 @@ is being used directly.
 ## Re-checking the WinUSB binding without changing anything
 
 If `START.bat` reports that HCI is unavailable, first check whether the binding
-is actually still in place, rather than assuming it broke:
+is actually still in place, rather than assuming it broke. Note that a *Python
+API mismatch* is a different failure with a different message: if the probe says
+the installed Bumble does not provide an attribute, the radio was reachable and
+this page does not apply — run `START.bat setup` instead, and change no driver.
 
 ```powershell
 .venv\Scripts\bumble-controller-info usb:8087:0026
