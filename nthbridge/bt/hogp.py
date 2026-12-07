@@ -233,7 +233,10 @@ class HidService(gatt.TemplateService):
             report_id: characteristic.handle
             for report_id, characteristic in self.input_reports.items()
         }
-        self._output_handle = self.output_reports[hid.REPORT_ID_KEYBOARD].handle
+        self._output_handle = (
+            self.output_reports[hid.REPORT_ID_KEYBOARD].handle
+            if hid.REPORT_ID_KEYBOARD in self.output_reports else None
+        )
         logger.info(
             "HID service bound: %s",
             ", ".join(f"id{rid}=0x{handle:04X}" for rid, handle in self._input_handles.items()),
