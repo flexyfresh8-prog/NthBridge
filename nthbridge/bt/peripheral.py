@@ -10,11 +10,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import secrets
 from dataclasses import dataclass, field
+from importlib import metadata
 from typing import Any
 
-from bumble import core, data_types, device, gatt, hci, keys, pairing
+from bumble import company_ids, core, data_types, device, gatt, hci, keys, pairing
 from bumble.transport import open_transport
 
 from nthbridge.bt import hid_descriptors as hid
@@ -32,6 +34,15 @@ SUPERVISION_TIMEOUT_MS = 5000.0
 
 class PeripheralError(RuntimeError):
     """Fatal, user-actionable failure while bringing up the controller."""
+
+
+class BumbleApiError(PeripheralError):
+    """The installed Bumble does not expose the API this code calls.
+
+    Kept separate from transport failures on purpose: an ``AttributeError`` on a
+    Bumble class means the library and this code disagree, and telling the user
+    to touch the WinUSB driver would send them after the wrong problem.
+    """
 
 
 @dataclass
@@ -116,6 +127,8 @@ class HciPeripheral:
             transport = await open_transport(self.settings.transport)
             hci_source, hci_sink = await self._stack.enter_async_context(transport)
         except Exception as error:  # noqa: BLE001 - surfaced to the UI verbatim
+            # This branch really is the transport: the radio was not opened at
+            # all, so the driver/binding advice below is the right advice.
             self.status.error = (
                 f"Could not open HCI transport '{self.settings.transport}': {error}. "
                 "Check that the Intel Bluetooth controller is bound to WinUSB."
@@ -134,13 +147,31 @@ class HciPeripheral:
             advertising_interval_min=self.settings.advertising_interval_min_ms,
             advertising_interval_max=self.settings.advertising_interval_max_ms,
         )
-        from bumble.host import Host
 
-        self.device = device.Device(config=config, host=Host(hci_source, hci_sink))
-
-        await self.device.power_on()
-        self._install_keystore()
-        self._read_controller_status()
+        # The radio is open. From here on a failure is either the controller
+        # refusing a command or this code calling a Bumble API that does not
+        # exist in the installed release - never a driver problem.
+        try:
+            self.device = device.Device.from_config_with_hci(config, hci_source, hci_sink)
+            await self.device.power_on()
+            self._install_keystore()
+            self._read_controller_status()
+        except (AttributeError, TypeError, NameError) as error:
+            self.status.error = (
+                f"Bumble {_bumble_version()} does not provide "
+                f"{_api_target(error)} ({type(error).__name__}: {error}). "
+                "This is a Python API mismatch, not a Bluetooth driver fault: the "
+                "HCI transport opened successfully and the radio was not at fault. "
+                "Run START.bat setup to install the pinned Bumble version."
+            )
+            raise BumbleApiError(self.status.error) from error
+        except Exception as error:  # noqa: BLE001 - controller refused a command
+            self.status.error = (
+                f"The controller did not complete initialisation: {error}. "
+                "The HCI transport opened, so this is a controller or HCI state "
+                "problem rather than a missing driver."
+            )
+            raise PeripheralError(self.status.error) from error
 
         self.service = HidService(
             on_output_report=self._on_output_report,
@@ -164,7 +195,11 @@ class HciPeripheral:
         if self.device and self.device.connections:
             for connection in list(self.device.connections.values()):
                 with contextlib.suppress(Exception):
-                    await self.device.disconnect(connection)
+                    # Device.disconnect requires an HCI reason code.
+                    await self.device.disconnect(
+                        connection,
+                        hci.HCI_ErrorCode.CONNECTION_TERMINATED_BY_LOCAL_HOST_ERROR,
+                    )
         if self._stack:
             with contextlib.suppress(Exception):
                 await self._stack.aclose()
@@ -200,9 +235,14 @@ class HciPeripheral:
         version = host.local_version
         features = host.local_le_features
         if version is not None:
-            self.status.hci_version = str(version.hci_version).replace("_", " ").title()
-            self.status.manufacturer = str(version.manufacturer_name)
-        self.status.address = str(self.device.public_address)
+            # ``local_version`` is HCI_Read_Local_Version_Information_ReturnParameters:
+            # it carries ``company_identifier`` and an integer ``hci_version``,
+            # not a ready-made manufacturer name or specification string.
+            self.status.hci_version = _hci_version_name(version.hci_version)
+            self.status.manufacturer = company_ids.COMPANY_IDENTIFIERS.get(
+                version.company_identifier, f"Company 0x{version.company_identifier:04X}"
+            )
+        self.status.address = self.device.public_address.to_string(False)
         self.status.le_2m_phy = bool(features & hci.LeFeatureMask.LE_2M_PHY)
         self.status.extended_advertising = bool(
             features & hci.LeFeatureMask.LE_EXTENDED_ADVERTISING
@@ -220,7 +260,7 @@ class HciPeripheral:
 
     def _advertising_data(self) -> bytes:
         return bytes(
-            data_types.AdvertisingData(
+            core.AdvertisingData(
                 [
                     data_types.Flags(
                         core.AdvertisingData.Flags.LE_GENERAL_DISCOVERABLE_MODE
@@ -229,7 +269,9 @@ class HciPeripheral:
                     data_types.CompleteListOf16BitServiceUUIDs(
                         [gatt.GATT_HUMAN_INTERFACE_DEVICE_SERVICE]
                     ),
-                    data_types.Appearance(hid.APPEARANCE_HID_KEYBOARD),
+                    # Appearance takes (category, subcategory); 0x03C1 is
+                    # HUMAN_INTERFACE_DEVICE / KEYBOARD.
+                    data_types.Appearance.from_int(hid.APPEARANCE_HID_KEYBOARD),
                     data_types.CompleteLocalName(self.settings.name),
                 ]
             )
@@ -420,6 +462,39 @@ class HciPeripheral:
         if not self.device.keystore:
             return []
         return [address for address, _keys in await self.device.keystore.get_all()]
+
+
+def _bumble_version() -> str:
+    try:
+        return metadata.version("bumble")
+    except metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _api_target(error: BaseException) -> str:
+    """Name the attribute the failed call asked for, for an honest message."""
+    name = getattr(error, "name", None)
+    obj = getattr(error, "obj", None)
+    if name and obj is not None:
+        return f"{type(obj).__name__}.{name}"
+    if name:
+        return str(name)
+    # AttributeError raised without .name (some wrappers) still carries the
+    # attribute in its text: "type object 'Device' has no attribute 'x'".
+    match = re.search(r"has no attribute ['\"](\w+)['\"]", str(error))
+    if match:
+        return match.group(1)
+    return str(error) or "the requested attribute"
+
+
+def _hci_version_name(value: Any) -> str:
+    """Render an HCI specification version integer as 'Bluetooth 5.4'."""
+    try:
+        name = hci.SpecificationVersion(int(value)).name
+    except (TypeError, ValueError):
+        return str(value)
+    version = name.removeprefix("BLUETOOTH_CORE_").replace("_", ".")
+    return f"Bluetooth {version}"
 
 
 def _phy_name(phy: Any) -> str:

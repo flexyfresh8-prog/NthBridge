@@ -159,7 +159,8 @@ on the dashboard rather than promised here.
 
 | Symptom | Cause and fix |
 | --- | --- |
-| `HCI probe failed` | Windows Bluetooth still owns the radio, or another NthBridge is running. Turn Windows Bluetooth off and retry. |
+| `HCI probe failed` (transport) | Windows Bluetooth still owns the radio, or another NthBridge is running. Turn Windows Bluetooth off and retry. The probe only mentions WinUSB when the transport itself would not open. |
+| `HCI probe failed` mentioning a missing API | The installed Bumble is not the pinned `0.0.236`, so the code and the library disagree. This is a Python package mismatch, not a driver fault: run `START.bat setup`. Do not reinstall the driver. |
 | iPad pairs but nothing types | The iPad has not subscribed to reports yet. Toggle Bluetooth on the iPad and reconnect; the dashboard says *subscribed* when ready. |
 | Keys arrive late or stutter | Check the negotiated interval and PHY on the dashboard. Edit the iPad's Wi-Fi/BT coexistence by disabling Low Power Mode; keep the laptop close. |
 | Mouse feels too slow | Raise sensitivity; `1.00x` means raw deltas unchanged. |
@@ -179,11 +180,14 @@ and only while forwarding is on.
 .venv\Scripts\python -m pytest
 ```
 
-123 tests cover descriptor parsing, report encoding, key mapping, rollover,
+132 tests cover descriptor parsing, report encoding, key mapping, rollover,
 mouse chunking, rate limiting, settings persistence, hotkey parsing, capture
 backends, and the safety guarantees (gated start, panic swallowing, release on
 stop, heartbeat and watchdog handling). Three of them exercise the real GATT
-server over Bumble's virtual controller link.
+server over Bumble's virtual controller link; the API-compatibility tests drive the
+HCI probe and the peripheral against that same virtual controller and assert that
+a missing Bumble attribute is reported as an API mismatch rather than a driver
+fault.
 
 ## Layout
 

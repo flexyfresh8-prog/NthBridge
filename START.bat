@@ -528,6 +528,21 @@ if errorlevel 1 (
 echo        HID descriptor is valid
 
 "%PYEXE%" tools\hci_probe.py --transport %TRANSPORT%
+rem Exit code 4 means the radio answered but the installed Bumble does
+rem not provide the API NthBridge calls. That is a Python package
+rem mismatch: no driver, binding or radio change is involved.
+if errorlevel 4 (
+    echo.
+    echo        [error] Bumble is not the version NthBridge expects.
+    echo                The controller answered, so the WinUSB binding is
+    echo                fine. Do not reinstall or replace any driver.
+    echo                The probe above names the missing attribute.
+    echo                Run "START.bat setup" to install the pinned version
+    echo                from requirements.txt.
+    echo                Details: %LOGFILE%
+    set "FAILED=1"
+    goto :eof
+)
 if errorlevel 1 (
     echo.
     echo        [warn] Direct HCI communication is not available right now.

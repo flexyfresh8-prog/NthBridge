@@ -29,6 +29,7 @@ from nthbridge.bt import hid_descriptors as hid
 from nthbridge.bt.hogp import HidService
 from nthbridge.bt.link import HidLink
 from nthbridge.bt.peripheral import (
+    BumbleApiError,
     ControllerStatus,
     HciPeripheral,
     LinkStatus,
@@ -143,9 +144,26 @@ class BridgeEngine:
         self._housekeeping_task = asyncio.create_task(self._housekeeping())
         try:
             await self._open_peripheral()
+        except BumbleApiError as error:
+            # Not a radio or driver problem: the installed Bumble does not match
+            # this code. The message says so and the UI must not suggest Zadig.
+            self._set_status("error", str(error))
+            logger.error("Bluetooth library mismatch: %s", error)
         except PeripheralError as error:
             self._set_status("error", str(error))
             logger.error("%s", error)
+        except (AttributeError, TypeError, NameError) as error:
+            detail = (
+                f"Python API mismatch while bringing up Bluetooth: "
+                f"{type(error).__name__}: {error}. This is not a driver fault. "
+                "Run START.bat setup to install the pinned Bumble version."
+            )
+            self._set_status("error", detail)
+            logger.exception("Bluetooth API mismatch")
+        except Exception as error:  # noqa: BLE001 - never kill the UI thread
+            detail = f"Unexpected Bluetooth startup failure: {type(error).__name__}: {error}"
+            self._set_status("error", detail)
+            logger.exception("unexpected peripheral startup failure")
         await self._stop_event.wait()
         await self._shutdown()
 

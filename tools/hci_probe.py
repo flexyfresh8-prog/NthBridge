@@ -24,14 +24,22 @@ DEFAULT_TRANSPORT = "usb:8087:0026"
 
 
 class ProbeError(RuntimeError):
-    """Raised with an actionable message when the controller is unreachable."""
+    """The controller could not be reached: transport, binding or permission."""
+
+
+class ProbeApiError(RuntimeError):
+    """The installed Bumble does not match the API this probe calls.
+
+    Deliberately not a ``ProbeError``: the radio and driver were never the
+    problem, so the caller must not print WinUSB/Zadig advice for this.
+    """
 
 
 async def probe(transport_name: str, timeout: float = 10.0) -> dict:
     try:
         from bumble.transport import open_transport
-        from bumble.host import Host
         from bumble.hci import (
+            Address,
             HCI_LE_READ_BUFFER_SIZE_V2_COMMAND,
             HCI_LE_READ_MAXIMUM_DATA_LENGTH_COMMAND,
             HCI_LE_READ_MINIMUM_SUPPORTED_CONNECTION_INTERVAL_COMMAND,
@@ -61,12 +69,39 @@ async def probe(transport_name: str, timeout: float = 10.0) -> dict:
             "  - Re-run `bumble-controller-info usb:8087:0026` to compare."
         ) from exc
 
-    controller = Device.create(transport.source, transport.sink)
-    host = Host(controller)
-    await host.power_on()
+    # Host and controller are created together, the way Google's examples do
+    # it: Device.with_hci() builds the Host around the transport source/sink.
+    # There is no Device.create() in Bumble 0.0.236, and Host() takes the
+    # transport pair, not a Device.
+    device = None
+    try:
+        device = Device.with_hci(
+            "NthBridgeProbe",
+            Address.generate_static_address(),
+            transport.source,
+            transport.sink,
+        )
+        host = device.host
+        await device.power_on()
+    except (AttributeError, TypeError, NameError) as exc:
+        raise ProbeApiError(
+            f"The installed Bumble does not provide the API this probe calls: "
+            f"{type(exc).__name__}: {exc}\n"
+            "  This is a Python package mismatch, not a Bluetooth driver fault.\n"
+            "  The HCI transport itself opened fine. Run START.bat setup to install\n"
+            "  the pinned Bumble version from requirements.txt."
+        ) from exc
+    except Exception as exc:  # noqa: BLE001 - controller refused a command
+        raise ProbeError(
+            f"The controller did not answer over {transport_name}: "
+            f"{type(exc).__name__}: {exc}\n"
+            "  The transport opened, so the driver binding is intact; the radio is\n"
+            "  likely held by another program or in a bad state."
+        ) from exc
 
     result: dict = {"transport": transport_name, "reachable": True}
     try:
+
         info = await asyncio.wait_for(
             host.send_sync_command(HCI_Read_Local_Version_Information_Command()),
             timeout,
@@ -113,27 +148,57 @@ async def probe(transport_name: str, timeout: float = 10.0) -> dict:
                 timeout,
             )
             # Reported in 125 us units.
-            result["min_interval_ms"] = int(
-                getattr(interval, "minimum_supported_connection_interval", 0)
-            ) * 0.125
+            result["min_interval_ms"] = (
+                int(getattr(interval, "minimum_supported_connection_interval", 0)) * 0.125
+            )
+    except (AttributeError, TypeError, NameError) as exc:
+        raise ProbeApiError(
+            f"Bumble answered, but this probe called an API it does not have: "
+            f"{type(exc).__name__}: {exc}\n"
+            "  This is a Python package mismatch, not a Bluetooth driver fault.\n"
+            "  Run START.bat setup to install the pinned Bumble version."
+        ) from exc
     finally:
         try:
-            await host.power_off()
+            await device.power_off()
         finally:
             await transport.close()
 
     return result
 
 
+def _vendor_name(identifier) -> str:
+    if identifier is None:
+        return "-"
+    try:
+        from bumble.company_ids import COMPANY_IDENTIFIERS
+
+        return COMPANY_IDENTIFIERS.get(int(identifier), f"Company 0x{int(identifier):04X}")
+    except (ImportError, TypeError, ValueError):
+        return str(identifier)
+
+
+def _version_name(value) -> str:
+    try:
+        from bumble import hci
+
+        name = hci.SpecificationVersion(int(value)).name
+    except (ImportError, TypeError, ValueError):
+        return str(value)
+    return "Bluetooth " + name.removeprefix("BLUETOOTH_CORE_").replace("_", ".")
+
+
 def _print(result: dict) -> None:
     print("Controller reachable over HCI")
     print(f"  transport      {result['transport']}")
     print(f"  address        {result.get('bd_addr', '-')}")
-    print(f"  hci version    {result.get('hci_version', '-')}")
+    print(f"  manufacturer   {_vendor_name(result.get('manufacturer'))}")
+    print(f"  hci version    {_version_name(result.get('hci_version', '-'))}")
     print(f"  firmware       {result.get('firmware', '-')}")
     print(f"  acl mtu        {result.get('acl_mtu', '-')}")
     print(f"  max tx octets  {result.get('max_tx_octets', '-')}")
-    print(f"  min interval   {result.get('min_interval_ms', '-')} ms")
+    interval = result.get("min_interval_ms")
+    print(f"  min interval   {'-' if interval is None else f'{interval:g} ms'}")
     features = result.get("le_features") or {}
     labels = {
         "le_2m_phy": "LE 2M PHY",
@@ -145,7 +210,7 @@ def _print(result: dict) -> None:
     for key, label in labels.items():
         value = features.get(key)
         state = "unknown" if value is None else ("yes" if value else "no")
-        print(f"  {label:26s} {state}")
+        print(f"  {label:28s} {state}")
 
     if features.get("le_2m_phy") is False:
         print("\nNote: 2M PHY is unavailable, so NthBridge will stay on 1M PHY.")
@@ -161,11 +226,26 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         result = asyncio.run(probe(args.transport, args.timeout))
+    except ProbeApiError as exc:
+        # Exit code 4 tells START.bat not to print driver advice: the radio was
+        # reachable, the Python library is not the one this code targets.
+        print(f"HCI probe failed: {exc}", file=sys.stderr)
+        if args.json:
+            print(json.dumps({"reachable": None, "error": str(exc), "kind": "api"}))
+        return 4
     except ProbeError as exc:
         print(f"HCI probe failed: {exc}", file=sys.stderr)
         if args.json:
-            print(json.dumps({"reachable": False, "error": str(exc)}))
+            print(json.dumps({"reachable": False, "error": str(exc), "kind": "transport"}))
         return 2
+    except (AttributeError, TypeError, NameError) as exc:
+        print(
+            "HCI probe failed: the installed Bumble does not match this code "
+            f"({type(exc).__name__}: {exc}). This is a Python API mismatch, not "
+            "a Bluetooth driver problem. Run START.bat setup.",
+            file=sys.stderr,
+        )
+        return 4
     except Exception as exc:  # noqa: BLE001 - last-resort reporting
         print(f"HCI probe failed unexpectedly: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 3
