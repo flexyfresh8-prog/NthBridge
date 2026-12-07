@@ -28,6 +28,8 @@ class Settings:
     device_name: str = "NthBridge"
     transport: str = "usb:8087:0026"
     static_address: str = ""
+    connection_method: str = "bumble_ble"
+    last_successful_backend: str = ""
 
     # Input
     mouse_sensitivity: float = 1.0

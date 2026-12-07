@@ -95,6 +95,8 @@ class Bridge(QObject):
             "overlayEnabled": self._settings.overlay_enabled,
             "minimalMode": self._settings.minimal_mode,
             "keyRemap": dict(self._settings.key_remap),
+            "connectionMethod": self._settings.connection_method,
+            "lastSuccessfulBackend": self._settings.last_successful_backend,
         }
 
     @Property(str, notify=engineStateChanged)
@@ -116,6 +118,19 @@ class Bridge(QObject):
     @Property("QVariantList", constant=True)
     def mouseRateChoices(self) -> list[int]:
         return [0, 125, 250, 500, 1000]
+
+    @Property("QVariantList", constant=True)
+    def backends(self) -> list[dict]:
+        from nthbridge.backends import all_backend_infos
+        from nthbridge.backends.driver_detect import detect_driver
+        driver = detect_driver()
+        out = []
+        for info in all_backend_infos():
+            compatible = (info.key in driver.compatible) if driver.present else None
+            out.append({"key": info.key, "label": info.label, "protocol": info.protocol,
+                        "driver": info.driver, "support": info.support, "reason": info.reason,
+                        "needsDriver": info.needs_driver, "compatible": compatible})
+        return out
 
     # -- engine lifecycle --------------------------------------------------
 
@@ -233,6 +248,11 @@ class Bridge(QObject):
             "lastError": snapshot.last_error,
             "version": snapshot.version,
             "timestamp": time.time(),
+            "backendKey": snapshot.backend_key,
+            "backendLabel": snapshot.backend_label,
+            "backendSupport": snapshot.backend_support,
+            "stages": snapshot.stages,
+            "driver": snapshot.driver,
         }
 
     # -- commands ----------------------------------------------------------
@@ -358,6 +378,79 @@ class Bridge(QObject):
             self.toast.emit(message, "info" if ok else "warn")
 
         future.add_done_callback(done)
+
+    def _run_test(self, coro, label: str) -> None:
+        engine = self._engine()
+        if engine is None or self._host is None:
+            self.toast.emit("Engine is not running", "error")
+            return
+        future = self._host.call(coro)
+
+        def done(fut) -> None:
+            try:
+                ok, message = fut.result()
+            except Exception as exc:  # noqa: BLE001
+                self.toast.emit(f"{label}: {exc}", "error")
+                return
+            self.toast.emit(f"{label}: {message}", "info" if ok else "warn")
+
+        future.add_done_callback(done)
+
+    @Slot()
+    def testKeyboard(self) -> None:
+        engine = self._engine()
+        if engine is not None:
+            self._run_test(engine.test_keyboard(), "Test keyboard")
+
+    @Slot()
+    def testMouseMove(self) -> None:
+        engine = self._engine()
+        if engine is not None:
+            self._run_test(engine.test_mouse_move(), "Test mouse move")
+
+    @Slot()
+    def testMouseClick(self) -> None:
+        engine = self._engine()
+        if engine is not None:
+            self._run_test(engine.test_mouse_click(), "Test mouse click")
+
+    @Slot()
+    def releaseAllInputs(self) -> None:
+        engine = self._engine()
+        if engine is not None:
+            self._run_test(engine.release_all_inputs(), "Release all")
+
+    @Slot(str)
+    def switchBackend(self, key: str) -> None:
+        engine = self._engine()
+        if engine is None or self._host is None:
+            self.toast.emit("Engine is not running", "error")
+            return
+        self.toast.emit(f"Switching to {key}...", "info")
+        future = self._host.call(engine.switch_backend(key))
+
+        def done(fut) -> None:
+            try:
+                ok, message = fut.result()
+            except Exception as exc:  # noqa: BLE001
+                self.toast.emit(str(exc), "error")
+                return
+            self.toast.emit(message, "info" if ok else "error")
+            self.settingsChanged.emit()
+
+        future.add_done_callback(done)
+
+    @Slot()
+    def connectBackend(self) -> None:
+        engine = self._engine()
+        if engine is not None and self._host is not None and engine.backend is not None:
+            self._host.call(engine.backend.start())
+
+    @Slot()
+    def disconnectBackend(self) -> None:
+        engine = self._engine()
+        if engine is not None:
+            self._run_test(engine.stop_forwarding("Disconnected from dashboard"), "Disconnect")
 
     @Slot()
     def openDataFolder(self) -> None:

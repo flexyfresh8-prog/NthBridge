@@ -84,6 +84,11 @@ class Snapshot:
 
     history: tuple[float, ...] = ()
     last_error: str = ""
+    backend_key: str = "bumble_ble"
+    backend_label: str = ""
+    backend_support: str = ""
+    stages: dict = field(default_factory=dict)
+    driver: dict = field(default_factory=dict)
 
 
 class BridgeEngine:
@@ -92,6 +97,7 @@ class BridgeEngine:
         self._publish_cb = publish
         self.peripheral: HciPeripheral | None = None
         self.link: HidLink | None = None
+        self.backend = None
         self.pipeline = InputPipeline(
             sensitivity=settings.mouse_sensitivity,
             mouse_rate_limit_hz=settings.mouse_rate_hz,
@@ -143,7 +149,7 @@ class BridgeEngine:
         self._schedule_publish()
         self._housekeeping_task = asyncio.create_task(self._housekeeping())
         try:
-            await self._open_peripheral()
+            await self._open_backend()
         except BumbleApiError as error:
             # Not a radio or driver problem: the installed Bumble does not match
             # this code. The message says so and the UI must not suggest Zadig.
@@ -167,33 +173,29 @@ class BridgeEngine:
         await self._stop_event.wait()
         await self._shutdown()
 
-    async def _open_peripheral(self) -> None:
-        settings = PeripheralSettings(
-            transport=self.settings.transport,
-            name=self.settings.device_name,
-            address=self.settings.static_address,
-            keystore=str(paths.keystore_path()),
-            auto_reconnect=self.settings.auto_reconnect,
-            request_2m_phy=self.settings.prefer_2m_phy,
-            interval_ladder=(
-                ((7.5, 7.5), (7.5, 15.0), (15.0, 15.0))
-                if self.settings.request_low_interval
-                else ((15.0, 15.0), (15.0, 30.0))
-            ),
-        )
-        self.peripheral = HciPeripheral(settings)
-        self.peripheral.on_connection = self._on_connection
-        self.peripheral.on_disconnection = self._on_disconnection
-        status = await self.peripheral.open()
-        self.settings.static_address = self.peripheral.settings.address
-        self._save_settings_quietly()
+    async def _open_backend(self) -> None:
+        from nthbridge.backends import create_backend
+        from nthbridge.backends.base import LinkFacade
+        from nthbridge.backends.driver_detect import detect_driver
 
-        self.link = HidLink(self.peripheral.service)
-        self.link.on_subscription_changed = self._on_link_subscription_changed
-        self.link.tx.install(self.peripheral.device)
-
-        await self.peripheral.start_advertising()
-        self._bonded = tuple(await self.peripheral.bonded_peers())
+        self._driver_info = detect_driver()
+        key = getattr(self.settings, "connection_method", "bumble_ble") or "bumble_ble"
+        self.backend = create_backend(key, self.settings)
+        self.backend.on_connection = self._on_connection
+        self.backend.on_disconnection = self._on_disconnection
+        self.backend.on_subscription_changed = self._on_link_subscription_changed
+        self.backend.on_state = self._publish_now
+        await self.backend.open()
+        self.peripheral = self.backend.peripheral
+        self.link = self.backend.link
+        if isinstance(self.link, LinkFacade):
+            self.link.on_subscription_changed = self._on_link_subscription_changed
+            self.link._submit = self.backend.transmit
+        if self.backend.address:
+            self.settings.static_address = self.backend.address
+            self._save_settings_quietly()
+        await self.backend.start()
+        self._bonded = tuple(await self.backend.bonded_peers())
         self._set_status("advertising", f"Advertising as {self.settings.device_name}")
         self._publish_now()
 
@@ -203,9 +205,11 @@ class BridgeEngine:
             self._housekeeping_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._housekeeping_task
-        if self.link:
-            self.link.tx.uninstall()
-        if self.peripheral:
+        if self.backend is not None:
+            await self.backend.close()
+        elif self.peripheral:
+            if self.link:
+                self.link.tx.uninstall()
             await self.peripheral.close()
 
     def request_stop(self) -> None:
@@ -603,6 +607,11 @@ class BridgeEngine:
             dropped_events=self._dropped,
             history=tuple(self.history),
             last_error=self._last_error,
+            backend_key=self.backend.info.key if self.backend else "bumble_ble",
+            backend_label=self.backend.info.label if self.backend else "",
+            backend_support=self.backend.info.support if self.backend else "",
+            stages=self.backend.stages_map() if self.backend else {},
+            driver=self._driver_info.as_dict() if getattr(self, "_driver_info", None) else {},
         )
 
     # -- settings ----------------------------------------------------------
@@ -629,6 +638,40 @@ class BridgeEngine:
             self.settings.save()
         except Exception:  # noqa: BLE001 - persistence is best effort
             logger.exception("could not save settings")
+
+    async def test_keyboard(self) -> tuple[bool, str]:
+        if self.backend is None:
+            return False, "Backend not ready"
+        return await self.backend.test_keyboard()
+
+    async def test_mouse_move(self) -> tuple[bool, str]:
+        if self.backend is None:
+            return False, "Backend not ready"
+        return await self.backend.test_mouse_move()
+
+    async def test_mouse_click(self) -> tuple[bool, str]:
+        if self.backend is None:
+            return False, "Backend not ready"
+        return await self.backend.test_mouse_click()
+
+    async def release_all_inputs(self) -> tuple[bool, str]:
+        if self.backend is None:
+            return False, "Backend not ready"
+        return await self.backend.release_all()
+
+    async def switch_backend(self, key: str) -> tuple[bool, str]:
+        await self.stop_forwarding("Switching connection method")
+        if self.backend is not None:
+            await self.backend.close()
+        self.settings.connection_method = key
+        self._save_settings_quietly()
+        try:
+            await self._open_backend()
+        except Exception as exc:  # noqa: BLE001
+            self._set_status("error", f"{key}: {exc}")
+            self._publish_now()
+            return False, str(exc)
+        return True, f"Activated {key}"
 
     async def forget_bonds(self) -> tuple[bool, str]:
         if not self.peripheral:

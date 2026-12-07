@@ -19,6 +19,10 @@ Item {
     readonly property var proc: snap.processing || ({})
     readonly property var cap: snap.capture || ({})
     readonly property var hci: snap.hci || ({})
+    readonly property var driver: snap.driver || ({})
+    readonly property var stages: snap.stages || ({})
+    property bool showDiag: false
+    property var backendList: bridge ? bridge.backends : []
 
     function fmt(value, digits, suffix) {
         if (typeof value !== "number" || !isFinite(value))
@@ -52,6 +56,126 @@ Item {
                 // when the other column is taller.
                 Layout.alignment: Qt.AlignTop
                 spacing: Theme.space3
+
+                SectionCard {
+                    Layout.fillWidth: true
+                    title: "Connection Method"
+                    subtitle: root.snap.backendLabel || "Select a Bluetooth backend"
+                    trailing: root.snap.backendSupport === "supported" ? "verified"
+                              : (root.snap.backendSupport === "experimental" ? "experimental" : "")
+
+                    ColumnLayout {
+                        width: parent.width
+                        spacing: Theme.space2
+
+                        ComboBox {
+                            id: backendBox
+                            Layout.fillWidth: true
+                            model: root.backendList
+                            textRole: "label"
+                            enabled: root.snap.forwarding !== true
+                            currentIndex: {
+                                var k = root.snap.backendKey || "bumble_ble";
+                                for (var i = 0; i < root.backendList.length; ++i)
+                                    if (root.backendList[i].key === k) return i;
+                                return 0;
+                            }
+                            onActivated: function(index) {
+                                var item = root.backendList[index];
+                                if (item && item.support !== "unsupported")
+                                    root.bridge.switchBackend(item.key);
+                                else if (item)
+                                    root.bridge.toast(item.label + " is unsupported: " + item.reason, "warn");
+                            }
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: "Driver: " + (root.driver.service ? root.driver.service : "unknown")
+                                  + (root.driver.present ? "" : " (not detected)")
+                            color: Theme.textMuted
+                            font.family: Theme.monoFamily
+                            font.pixelSize: Theme.fsMicro
+                            wrapMode: Text.WordWrap
+                        }
+                        Text {
+                            width: parent.width
+                            text: root.driver.detail || ""
+                            visible: (root.driver.detail || "") !== ""
+                            color: Theme.textFaint
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fsMicro
+                            wrapMode: Text.WordWrap
+                        }
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: Theme.space2
+                            AppButton { text: "Connect"; variant: "primary"; Layout.fillWidth: true; enabled: root.snap.forwarding !== true; onClicked: root.bridge.connectBackend() }
+                            AppButton { text: "Disconnect"; variant: "secondary"; Layout.fillWidth: true; onClicked: root.bridge.disconnectBackend() }
+                        }
+
+                        Rectangle { width: parent.width; height: 1; color: Theme.stroke }
+
+                        Text {
+                            text: "Independent backend tests (bypass capture)"
+                            color: Theme.textFaint
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fsMicro
+                        }
+                        GridLayout {
+                            width: parent.width
+                            columns: 2
+                            columnSpacing: Theme.space2
+                            rowSpacing: Theme.space2
+                            AppButton { text: "Test keyboard (A)"; variant: "secondary"; Layout.fillWidth: true; onClicked: root.bridge.testKeyboard() }
+                            AppButton { text: "Test mouse (→30)"; variant: "secondary"; Layout.fillWidth: true; onClicked: root.bridge.testMouseMove() }
+                            AppButton { text: "Test click"; variant: "secondary"; Layout.fillWidth: true; onClicked: root.bridge.testMouseClick() }
+                            AppButton { text: "Release all"; variant: "secondary"; Layout.fillWidth: true; onClicked: root.bridge.releaseAllInputs() }
+                        }
+
+                        AppButton {
+                            text: root.showDiag ? "Hide live diagnostics" : "Show live diagnostics"
+                            variant: "secondary"
+                            Layout.fillWidth: true
+                            onClicked: root.showDiag = !root.showDiag
+                        }
+
+                        ColumnLayout {
+                            width: parent.width
+                            visible: root.showDiag
+                            spacing: 1
+                            Repeater {
+                                model: ["controller","advertising","discovered","connected","authenticated","encrypted","hid_discovered","subscribed","input_captured","report_built","report_submitted","hci_tx"]
+                                delegate: RowLayout {
+                                    required property string modelData
+                                    width: parent.width
+                                    spacing: Theme.space2
+                                    property var st: root.stages[modelData] || ({state:"pending"})
+                                    Rectangle {
+                                        width: 8; height: 8; radius: 4
+                                        color: st.state === "ok" ? Theme.good : (st.state === "fail" ? Theme.warn : (st.state === "na" ? Theme.stroke : Theme.textFaint))
+                                    }
+                                    Text {
+                                        text: modelData
+                                        color: Theme.textMuted
+                                        font.family: Theme.monoFamily
+                                        font.pixelSize: Theme.fsMicro
+                                        Layout.preferredWidth: 120
+                                    }
+                                    Text {
+                                        text: st.state + (st.detail ? " · " + st.detail : "")
+                                        color: st.state === "fail" ? Theme.warn : Theme.textFaint
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.fsMicro
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 SectionCard {
                     Layout.fillWidth: true
