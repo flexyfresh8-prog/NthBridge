@@ -85,6 +85,8 @@ class HidLink:
         self.submit_failures = 0
         self.report_rate = RateMeter(window=3)
         self._subscribed_reports: set[int] = set()
+        self._subscription_handlers: dict = {}
+        self.on_subscription_changed = None
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -92,31 +94,42 @@ class HidLink:
         self.detach()
         self.connection = connection
         for report_id, characteristic in self.service.input_reports.items():
-            characteristic.on(
-                gatt.Characteristic.EVENT_SUBSCRIPTION,
-                lambda _bearer, notify, _indicate, rid=report_id: self._on_subscription(
-                    rid, notify
-                ),
+            handler = lambda _bearer, notify, _indicate, rid=report_id: self._on_subscription(
+                rid, notify
             )
+            self._subscription_handlers[report_id] = (characteristic, handler)
+            characteristic.on(gatt.Characteristic.EVENT_SUBSCRIPTION, handler)
         logger.info("HID link attached")
 
     def detach(self) -> None:
+        for characteristic, handler in self._subscription_handlers.values():
+            try:
+                characteristic.remove_listener(gatt.Characteristic.EVENT_SUBSCRIPTION, handler)
+            except Exception:
+                pass
+        self._subscription_handlers.clear()
         self.connection = None
         self.subscribed = False
         self._subscribed_reports.clear()
+        if self.on_subscription_changed:
+            self.on_subscription_changed(False)
 
     def _on_subscription(self, report_id: int, notify: bool) -> None:
         if notify:
             self._subscribed_reports.add(report_id)
         else:
             self._subscribed_reports.discard(report_id)
-        self.subscribed = bool(self._subscribed_reports)
+        new_state = bool(self._subscribed_reports)
+        changed = new_state != self.subscribed
+        self.subscribed = new_state
         logger.info(
             "report %d %s (subscribed reports: %s)",
             report_id,
             "subscribed" if notify else "unsubscribed",
             sorted(self._subscribed_reports),
         )
+        if changed and self.on_subscription_changed:
+            self.on_subscription_changed(new_state)
 
     @property
     def ready(self) -> bool:

@@ -189,6 +189,7 @@ class BridgeEngine:
         self._save_settings_quietly()
 
         self.link = HidLink(self.peripheral.service)
+        self.link.on_subscription_changed = self._on_link_subscription_changed
         self.link.tx.install(self.peripheral.device)
 
         await self.peripheral.start_advertising()
@@ -219,6 +220,12 @@ class BridgeEngine:
         self._dirty = True
 
     # -- connection events -------------------------------------------------
+
+    def _on_link_subscription_changed(self, subscribed: bool) -> None:
+        if self.peripheral is not None:
+            self.peripheral.link.subscribed = subscribed
+        self._dirty = True
+        self._publish_now()
 
     def _on_connection(self, connection) -> None:
         assert self.link is not None

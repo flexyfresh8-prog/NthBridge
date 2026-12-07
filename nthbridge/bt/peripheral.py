@@ -19,6 +19,7 @@ from typing import Any
 from bumble import company_ids, core, data_types, device, gatt, hci, keys, pairing
 from bumble.transport import open_transport
 
+from nthbridge import __version__
 from nthbridge.bt import hid_descriptors as hid
 from nthbridge.bt.hogp import HidService
 from nthbridge.bt.intel_ax201 import (
@@ -34,6 +35,14 @@ logger = logging.getLogger(__name__)
 INTERVAL_LADDER: tuple[tuple[float, float], ...] = ((7.5, 7.5), (7.5, 15.0), (15.0, 15.0))
 
 SUPERVISION_TIMEOUT_MS = 5000.0
+
+
+class _BatteryService(gatt.TemplateService):
+    UUID = core.UUID(0x180F)
+
+
+class _DeviceInformationService(gatt.TemplateService):
+    UUID = core.UUID(0x180A)
 
 
 class PeripheralError(RuntimeError):
@@ -143,6 +152,7 @@ class HciPeripheral:
         config = device.DeviceConfiguration(
             name=self.settings.name,
             address=self._static_address(),
+            irk=secrets.token_bytes(16),
             keystore=self.settings.keystore or None,
             io_capability=pairing.PairingDelegate.IoCapability.NO_OUTPUT_NO_INPUT,
             le_enabled=True,
@@ -184,6 +194,7 @@ class HciPeripheral:
         )
         self.device.add_service(self.service)
         self.service.bind()
+        self._add_hid_companion_services()
 
         self.device.on(self.device.EVENT_CONNECTION, self._handle_connection)
         self.device.on(self.device.EVENT_CONNECTION_FAILURE, self._handle_connection_failure)
@@ -212,6 +223,36 @@ class HciPeripheral:
             self._stack = None
         self.device = None
         self.status.available = False
+
+    def _add_hid_companion_services(self) -> None:
+        # HOGP requires Battery + Device Information services. iPadOS only
+        # subscribes to HID input reports when the full profile is present;
+        # otherwise it pairs and stays connected but never types or moves.
+        assert self.device is not None
+        def u16(value: int) -> core.UUID:
+            return core.UUID(value)
+        battery_level = gatt.Characteristic(
+            u16(0x2A19),
+            properties=(gatt.Characteristic.Properties.READ | gatt.Characteristic.Properties.NOTIFY),
+            permissions=gatt.Characteristic.READABLE,
+            value=bytes([100]),
+        )
+        self.device.add_service(_BatteryService([battery_level]))
+        serial = self.status.address or self.settings.address or "NthBridge"
+        pnp_id = (bytes([0x02]) + (0x1209).to_bytes(2,"little") + (0x0001).to_bytes(2,"little") + (0x0100).to_bytes(2,"little"))
+        def text_char(uuid_value: int, text: str) -> gatt.Characteristic:
+            return gatt.Characteristic(u16(uuid_value), properties=gatt.Characteristic.Properties.READ, permissions=gatt.Characteristic.READABLE, value=text.encode("utf-8"))
+        dis_characteristics = [
+            text_char(0x2A29, "NthBridge"),
+            text_char(0x2A24, "NthBridge HID Bridge"),
+            text_char(0x2A25, serial),
+            text_char(0x2A26, __version__),
+            text_char(0x2A27, "1.0"),
+            text_char(0x2A28, __version__),
+            gatt.Characteristic(u16(0x2A50), properties=gatt.Characteristic.Properties.READ, permissions=gatt.Characteristic.READABLE, value=pnp_id),
+        ]
+        self.device.add_service(_DeviceInformationService(dis_characteristics))
+        logger.info("HOGP companion services added: Battery + Device Information (PnP ID)")
 
     def _static_address(self) -> hci.Address:
         value = self.settings.address
@@ -357,7 +398,7 @@ class HciPeripheral:
         """Ask for 2M PHY, long PDUs and the shortest interval iPadOS allows."""
         # Give the peer a moment to finish service discovery so that a
         # parameter update request is not interpreted as a failed procedure.
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(1.0)
         if self.connection is not connection:
             return
 

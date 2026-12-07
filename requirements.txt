@@ -4,6 +4,7 @@
 # peripheral implementation here was written and validated against 0.0.236.
 # START.bat installs exactly these versions into .venv and caches the wheels.
 
+# Bumble 0.0.236 requires Python >= 3.11 (START.bat enforces this).
 bumble==0.0.236
 
 # Qt for Python. PySide6-Essentials is the subset that contains QtCore, QtGui,

@@ -213,11 +213,11 @@ goto :eof
 
 
 rem ---------------------------------------------------------------------------
-rem  Locate a usable interpreter: 64-bit, Python 3.10 through 3.13, because the
+rem  Locate a usable interpreter: 64-bit, Python 3.11 through 3.13, because the
 rem  pinned wheels are published for those versions.
 rem ---------------------------------------------------------------------------
 :stage_python
-echo [2/6] Looking for Python 3.10 - 3.13 ...
+echo [2/6] Looking for Python 3.11 - 3.13 ...
 set "STAGE=python"
 
 if defined PYLAUNCH (
@@ -275,10 +275,10 @@ goto :eof
 
 rem -- %1 is a quoted executable, %2 an optional version selector such as
 rem    -3.12 for the py launcher. Succeeds only for a 64-bit interpreter
-rem    between Python 3.10 and 3.13. PYBASE is stored as a command prefix.
+rem    between Python 3.11 and 3.13. PYBASE is stored as a command prefix.
 :try_py
 if "%~1"=="" exit /b 1
-"%~1" %~2 -c "import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] < (3,14) and sys.maxsize > 2**32 else 1)" >nul 2>nul
+"%~1" %~2 -c "import sys; sys.exit(0 if (3,11) <= sys.version_info[:2] < (3,14) and sys.maxsize > 2**32 else 1)" >nul 2>nul
 if errorlevel 1 exit /b 1
 set "PYBASE="%~1" %~2"
 exit /b 0
@@ -366,7 +366,7 @@ if exist "%PYEXE%" (
 )
 
 if exist "%PYEXE%" (
-    "%PYEXE%" -c "import sys; sys.exit(0 if (3,10) <= sys.version_info[:2] < (3,14) and sys.maxsize > 2**32 else 1)" >nul 2>nul
+    "%PYEXE%" -c "import sys; sys.exit(0 if (3,11) <= sys.version_info[:2] < (3,14) and sys.maxsize > 2**32 else 1)" >nul 2>nul
     if errorlevel 1 (
         echo        Existing environment uses an unsupported Python, rebuilding it
         rmdir /s /q "%VENV%" >nul 2>nul

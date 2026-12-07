@@ -27,7 +27,7 @@ the tablet through [Google Bumble](https://google.github.io/bumble/).
 | Item | Requirement |
 | --- | --- |
 | Laptop OS | Windows 10/11 x64 |
-| Python | 3.10 – 3.13, 64-bit (3.12 recommended; START.bat installs it) |
+| Python | 3.11 – 3.13, 64-bit (3.12 recommended; START.bat installs it) |
 | Bluetooth | Intel controller reachable over HCI, LE 4.0+ with encryption |
 | Driver | WinUSB bound to the controller (already configured on this machine) |
 | iPad | iPadOS 15 or newer, Bluetooth on |
@@ -58,7 +58,7 @@ In order, each stage printing what it found:
 | Stage | Work |
 | --- | --- |
 | 1 | Preflight: Windows version, 64-bit, folder writable, free space, `curl`, `powershell`, `winget`, Bluetooth service |
-| 2 | Find a 64-bit Python 3.10–3.13; if none, install 3.12 via `winget`, else the official installer |
+| 2 | Find a 64-bit Python 3.11–3.13; if none, install 3.12 via `winget`, else the official installer |
 | 3 | Create `.venv`, rebuilding it automatically if it is broken or stale |
 | 4 | Install the pinned packages, retry once without the cache, then verify them with `tools/check_deps.py` |
 | 5 | Report whether a compiled capture module exists; compiles nothing |

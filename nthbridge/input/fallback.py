@@ -110,11 +110,29 @@ class RAWKEYBOARD(ctypes.Structure):
     ]
 
 
-class RAWMOUSE(ctypes.Structure):
+class _RAWMOUSEBUTTONS(ctypes.Structure):
     _fields_ = [
-        ("usFlags", wintypes.USHORT),
         ("usButtonFlags", wintypes.USHORT),
         ("usButtonData", wintypes.USHORT),
+    ]
+
+
+class _RAWMOUSEUNION(ctypes.Union):
+    _fields_ = [
+        ("ulButtons", wintypes.ULONG),
+        ("buttons", _RAWMOUSEBUTTONS),
+    ]
+
+
+class RAWMOUSE(ctypes.Structure):
+    # Win32 RAWMOUSE puts the button flags/data in a ULONG-aligned union, so two
+    # padding bytes follow usFlags. A flat struct reads usButtonFlags from that
+    # padding (always 0), so clicks and the wheel never arrived on the ctypes
+    # backend. Modelling the union keeps every field at its real offset.
+    _anonymous_ = ("u",)
+    _fields_ = [
+        ("usFlags", wintypes.USHORT),
+        ("u", _RAWMOUSEUNION),
         ("ulRawButtons", wintypes.ULONG),
         ("lLastX", wintypes.LONG),
         ("lLastY", wintypes.LONG),
