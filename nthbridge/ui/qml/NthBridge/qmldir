@@ -1,5 +1,7 @@
 module NthBridge
 singleton Theme 1.0 Theme.qml
+Backdrop 1.0 Backdrop.qml
+PageSlot 1.0 PageSlot.qml
 Pill 1.0 Pill.qml
 SectionCard 1.0 SectionCard.qml
 StatTile 1.0 StatTile.qml

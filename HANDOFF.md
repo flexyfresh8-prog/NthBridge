@@ -97,7 +97,7 @@ never starts on connect, whatever the settings say
 | Settings | Validation bounds, corrupt JSON fallback, atomic save, hotkey aliases and rejection rules |
 | Engine safety | Start refused when unencrypted/unsubscribed, panic key never forwarded, release on stop, watchdog -> emergency stop, `None` stays `None` in the snapshot |
 | Capture | Wire format round-trip, replay ordering and pacing, callback exception isolation, backend selection reason |
-| UI | Rendered headlessly in five states, inspected for clipping, contrast and elisions (`docs/screens/`) |
+| UI | Rendered headlessly in five states, inspected for clipping, contrast and elisions (`docs/screens/`); motion confirmed by grabbing two frames a second apart and diffing them |
 | Bumble API surface | 9 tests over the virtual controller: the probe initialises it and reads version/address/features, the peripheral opens and advertises, and every `Device`/`Connection` call the code makes is checked against the installed 0.0.236 |
 | C++ | `g++ -std=c++17 -fsyntax-only` against a hand-written Windows API stub |
 
@@ -227,6 +227,28 @@ scheduling, not from the algorithm.
 
 ## 9. Practical notes
 
+- **The interface is one theme file plus a backdrop.** `Theme.qml` owns every
+  colour, size and duration; `Backdrop.qml` owns the red-to-black ramp and its
+  two drifting glows. Nothing else hard-codes a colour, so changing the accent
+  in `Theme.qml` moves the whole window with it, including the Qt palette in
+  `main.py`.
+- **Motion has a budget.** Animations are opacity and transforms only. No
+  `layer.enabled`, no blur, no shader effects: the window repaints live numbers
+  at 10 Hz, and a blur would cost more than the forwarding it decorates. Ambient
+  drift runs on 16-second cycles precisely so it reads as a surface rather than
+  a spinner, and Qt suspends the render loop while the window is hidden, so an
+  overlay or minimised window animates nothing.
+- **Radial glows are Canvas-painted.** Qt Quick 6 has no `RadialGradient` item --
+  it lives in the Qt5 compatibility module, which is not a dependency here -- so
+  each glow is painted once on a `Canvas` and then animated as a transform.
+- **A rounded window needs the ramp on the frame.** A child rectangle cannot
+  round its corners to the window radius, so the base ramp is the frame's own
+  gradient and `Backdrop` runs with `paintBase: false`. The glows are sized so
+  their falloff is already transparent by the time it reaches a corner.
+- **Contrast is measured, not eyeballed.** `textFaint` is `#9C8A8B` and
+  `textMuted` is `#BFAEB1` because the palette sits on a red glow: the smallest
+  labels have to clear 4.5:1 against the brightest part of the backdrop, not
+  against the average surface.
 - Run tests with the project venv: `python -m pytest`. Off Windows, one test is
   skipped (the native fallback path) and `create_capture()` returns the replay
   backend by design.
