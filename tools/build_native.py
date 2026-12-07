@@ -120,11 +120,42 @@ def build_with_msvc(env: dict[str, str]) -> tuple[bool, str]:
     return ok, output
 
 
+MINGW_NAMES = ("x86_64-w64-mingw32-g++", "g++.exe", "g++")
+
+# Toolchains installed outside PATH, which is the normal case for the winget
+# WinLibs package: it unpacks under WinGet\Packages and adds nothing to PATH.
+MINGW_DIRS = (
+    r"C:\mingw64\bin",
+    r"C:\msys64\ucrt64\bin",
+    r"C:\msys64\mingw64\bin",
+    r"C:\Program Files\mingw64\bin",
+    r"C:\Program Files (x86)\mingw64\bin",
+)
+
+
+def _mingw_candidates() -> list[Path]:
+    found: list[Path] = []
+    for directory in MINGW_DIRS:
+        found.append(Path(directory))
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        winget = Path(local) / "Microsoft" / "WinGet" / "Packages"
+        if winget.is_dir():
+            found.extend(sorted(winget.glob("BrechtSanders.WinLibs*/mingw64/bin")))
+        found.append(Path(local) / "Programs" / "mingw64" / "bin")
+    return found
+
+
 def find_mingw() -> str | None:
-    for name in ("x86_64-w64-mingw32-g++", "g++"):
+    for name in MINGW_NAMES:
         found = shutil.which(name)
         if found:
             return found
+    for directory in _mingw_candidates():
+        for name in MINGW_NAMES:
+            candidate = directory / name
+            if candidate.is_file():
+                return str(candidate)
     return None
 
 

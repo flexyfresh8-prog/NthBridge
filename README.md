@@ -70,10 +70,17 @@ Nothing is ever packaged into an executable. `START.bat` runs `main.py` from
 binary to explain behaviour.
 
 `START.bat setup` prepares everything and stops without opening the window.
-`START.bat build` compiles the optional native capture DLL, offering the C++
-build tools if no compiler is installed; that is the only path that compiles
-anything, and it is never required — the app runs on the ctypes backend without
-it. Prompts time out on their own, so both also work unattended. The driver is
+`START.bat build` compiles the optional native capture DLL; that is the only
+path that compiles anything, and it is never required — the app runs on the
+ctypes backend without it.
+
+The module is plain Win32 C++17 with no MSVC-only code, so any of these build it:
+
+| Toolchain | Size | Notes |
+| --- | --- | --- |
+| MinGW-w64 via winget | about 250 MB | `winget install BrechtSanders.WinLibs.POSIX.UCRT`, no admin rights; what `START.bat build` offers |
+| Visual Studio Build Tools, VCTools workload | about 3 GB | Only worth it if you already have Visual Studio |
+| Nothing | 0 | The ctypes backend runs everything; slower per event, still far inside budget | Prompts time out on their own, so both also work unattended. The driver is
 never installed, replaced or removed: stage 6 only opens the WinUSB handle that
 is already bound.
 
@@ -156,7 +163,7 @@ on the dashboard rather than promised here.
 | iPad pairs but nothing types | The iPad has not subscribed to reports yet. Toggle Bluetooth on the iPad and reconnect; the dashboard says *subscribed* when ready. |
 | Keys arrive late or stutter | Check the negotiated interval and PHY on the dashboard. Edit the iPad's Wi-Fi/BT coexistence by disabling Low Power Mode; keep the laptop close. |
 | Mouse feels too slow | Raise sensitivity; `1.00x` means raw deltas unchanged. |
-| Fallback capture shown | No MSVC/MinGW found, so the ctypes backend is in use. Install Build Tools for Visual Studio for the native module. |
+| Fallback capture shown | No MSVC/MinGW found, so the ctypes backend is in use. Run `START.bat build` to add the native module; a 250 MB MinGW is enough. |
 
 Logs live in `%APPDATA%\NthBridge\logs\nthbridge.log`.
 

@@ -483,20 +483,20 @@ if not errorlevel 1 (
 )
 
 echo        No usable C++ compiler was found.
+echo        MinGW-w64 is enough for this module: about 250 MB, no administrator
+echo        approval, and it does not touch anything else on the machine.
 if not defined HAVE_WINGET goto :native_hint
-echo        Microsoft.VisualStudio.2022.BuildTools is roughly 3 GB and needs
-echo        administrator approval.
-choice /C YN /N /T 30 /D N /M "        Install the C++ build tools now? [y/N] "
+choice /C YN /N /T 40 /D Y /M "        Install MinGW-w64 now? [Y/N] "
 if errorlevel 2 goto :native_hint
-echo        Installing Microsoft.VisualStudio.2022.BuildTools ...
-winget install --id Microsoft.VisualStudio.2022.BuildTools -e --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" >> "%LOGFILE%" 2>&1
+echo        Installing BrechtSanders.WinLibs.POSIX.UCRT ...
+winget install --id BrechtSanders.WinLibs.POSIX.UCRT -e --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity >> "%LOGFILE%" 2>&1
 echo        Rebuilding ...
 "%PYEXE%" tools\build_native.py --force >> "%LOGFILE%" 2>&1
 if errorlevel 1 (
     echo        [warn] The build still failed. Details: %LOGFILE%
-    echo               Open a new terminal once the install finishes and run
-    echo               START.bat build again: a fresh shell is needed to pick
-    echo               up the compiler environment.
+    echo               Visual Studio Build Tools also work, at about 3 GB:
+    echo                 winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+    echo               Then run: START.bat build
 ) else (
     echo        Native module ready
     goto :eof

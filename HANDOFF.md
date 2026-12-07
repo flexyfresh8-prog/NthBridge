@@ -249,8 +249,17 @@ compiler and installer output.
 It runs `main.py` from `.venv` and never builds an executable. Stage 5 only asks
 `tools/build_native.py --check` whether a capture DLL is already current; it
 compiles nothing. Compilation lives behind `START.bat build`, which is the only
-path that can prompt for the C++ build tools, and is never required: without the
-DLL the app loads the ctypes backend. Do not add a packaging step here.
+path that can prompt for a compiler, and is never required: without the DLL the
+app loads the ctypes backend. Do not add a packaging step here.
+
+That prompt offers MinGW-w64 (`BrechtSanders.WinLibs.POSIX.UCRT`, about 250 MB,
+no admin rights) rather than Visual Studio Build Tools, which are roughly 3 GB.
+The source is portable Win32 C++17 - no `#pragma comment`, no `_MSC_VER`
+branches - and both toolchains are supported by `tools/build_native.py`. The
+winget package unpacks under `%LOCALAPPDATA%\Microsoft\WinGet\Packages` and
+adds nothing to PATH, so `find_mingw()` searches that tree and the usual
+`C:\mingw64`, `C:\msys64\ucrt64` and `C:\msys64\mingw64` locations as well as
+PATH.
 
 1. Preflight: `ver`, `PROCESSOR_ARCHITECTURE`, a write test in the project
    folder, free space via `Get-Item .PSDrive.Free`, and availability of `curl`,
