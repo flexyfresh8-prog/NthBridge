@@ -238,3 +238,38 @@ scheduling, not from the algorithm.
 - Restoring Windows Bluetooth: `docs/DRIVER_RESTORE.md`. Do not "fix" HCI
   failures by reinstalling the driver; the binding is almost always intact and
   something else is holding the radio.
+
+## 10. The bootstrap script
+
+`START.bat` is the only entry point users are expected to run. It is seven
+stages, each a `call :stage_*` subroutine, and any failure jumps to `:halt` with
+the failing stage named plus `%TEMP%\nthbridge-start.log`, which receives every
+pip, compiler and installer output.
+
+1. Preflight: `ver`, `PROCESSOR_ARCHITECTURE`, a write test in the project
+   folder, free space via `Get-Item .PSDrive.Free`, and availability of `curl`,
+   `powershell`, `winget` and `bthserv`.
+2. Python: probes the `py` launcher (`where py`), then per-user and per-machine
+   install paths, then `python` from `where python` - skipping the WindowsApps
+   Store stub, which would otherwise open the Store. A candidate must be 64-bit
+   (`sys.maxsize > 2**32`) and 3.10-3.13. If nothing qualifies it installs 3.12:
+   `winget install Python.Python.3.12`, falling back to the official installer
+   downloaded with `curl` (or `Invoke-WebRequest`), size-checked, run with
+   `/quiet InstallAllUsers=0 PrependPath=1`.
+3. Environment: recreates `.venv` when the interpreter is broken or the wrong
+   version, so a half-finished run is never fatal.
+4. Dependencies: `ensurepip` if pip is missing, install only when
+   `tools/check_deps.py` disagrees, one retry with `--no-cache-dir`, then
+   re-verify rather than trusting pip's exit code.
+5. Native module: `tools/build_native.py`; on failure offers to install
+   `Microsoft.VisualStudio.2022.BuildTools` with the VCTools workload (25 s
+   prompt, defaults to no) and rebuild with `--force`.
+6. `tools/validate_hid.py`, then `tools/hci_probe.py`; a failed probe offers to
+   open the interface anyway (45 s prompt, defaults to yes).
+7. Import smoke test, then `python main.py %*`.
+
+Two deliberate choices for whoever edits it: prompts use
+`choice /T <n> /D <default>` so the script also runs unattended, and nothing in
+it ever installs, replaces or uninstalls a driver. `START.bat setup` runs
+stages 1-6 and stops. The file is ASCII-only with CRLF endings, because `cmd`
+mangles UTF-8 and LF-only files.

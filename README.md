@@ -27,7 +27,7 @@ the tablet through [Google Bumble](https://google.github.io/bumble/).
 | Item | Requirement |
 | --- | --- |
 | Laptop OS | Windows 10/11 x64 |
-| Python | 3.10 – 3.12 (3.12 recommended) |
+| Python | 3.10 – 3.13, 64-bit (3.12 recommended; START.bat installs it) |
 | Bluetooth | Intel controller reachable over HCI, LE 4.0+ with encryption |
 | Driver | WinUSB bound to the controller (already configured on this machine) |
 | iPad | iPadOS 15 or newer, Bluetooth on |
@@ -38,7 +38,10 @@ radio must be released while NthBridge is forwarding.
 
 ## Quick start
 
-1. Double-click `START.bat`.
+1. Double-click `START.bat`. It prepares the machine by itself: it installs
+   Python if it is missing, builds the isolated environment, installs the pinned
+   packages and checks the controller. The first run takes a few minutes, later
+   runs take seconds.
 2. On the iPad: **Settings → Bluetooth**, then select **NthBridge**.
 3. Accept the pairing prompt on both devices.
 4. Wait for the dashboard to say *hardened link* and *iPad … subscribed*, then
@@ -47,6 +50,25 @@ radio must be released while NthBridge is forwarding.
 
 After the first pairing the iPad reconnects on its own. NthBridge always waits
 for an explicit *Start forwarding* click: input capture never starts by itself.
+
+### What START.bat does
+
+Seven stages, in order, each one printing what it found:
+
+| Stage | Work |
+| --- | --- |
+| 1 | Preflight: Windows version, 64-bit, folder writable, free space, `curl`, `powershell`, `winget`, Bluetooth service |
+| 2 | Find a 64-bit Python 3.10–3.13; if none, install 3.12 via `winget`, else the official installer |
+| 3 | Create `.venv`, rebuilding it automatically if it is broken or stale |
+| 4 | Install the pinned packages, retry once without the cache, then verify them with `tools/check_deps.py` |
+| 5 | Build the native module; if no compiler exists, offer to install the C++ build tools |
+| 6 | Validate the report descriptor, then probe the controller over HCI |
+| 7 | Launch the app |
+
+Run `START.bat setup` to do stages 1–6 and stop without opening the window, for
+example after installing a compiler. Prompts time out on their own, so the
+script also works unattended. The driver is never installed, replaced or
+removed: stage 6 only opens the WinUSB handle that is already bound.
 
 ### Manual start
 
@@ -152,7 +174,7 @@ server over Bumble's virtual controller link.
 ## Layout
 
 ```
-START.bat                 environment check, install, build, probe, launch
+START.bat                 preflight, Python install, env, deps, build, probe, launch
 main.py                   entry point and window setup
 native/src/               C++ Raw Input capture module (shared-memory ring)
 nthbridge/bt/             HID descriptors, HOGP service, peripheral, link
