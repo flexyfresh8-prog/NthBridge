@@ -16,16 +16,23 @@ Item {
         id: track
         anchors.fill: parent
         radius: height / 2
-        color: {
-            if (!root.enabled)
-                return Theme.sunken
-            return root.checked ? Theme.accent : "#1C222A"
-        }
-        border.width: 1
-        border.color: root.checked ? Qt.lighter(Theme.accent, 1.15) : Theme.stroke
         opacity: root.enabled ? 1.0 : 0.45
+        border.width: 1
+        border.color: root.checked ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.75) : Theme.stroke
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop {
+                position: 0.0
+                color: root.checked ? Theme.mix(Theme.accent, Theme.accentDeep, 0.35)
+                                    : "#221620"
+            }
+            GradientStop {
+                position: 1.0
+                color: root.checked ? Theme.accentBright : "#1A121A"
+            }
+        }
 
-        Behavior on color {
+        Behavior on border.color {
             ColorAnimation { duration: Theme.durFast }
         }
 
@@ -38,7 +45,12 @@ Item {
             x: root.checked ? track.width - width - 3 : 3
             color: root.checked ? "#FFFFFF" : Theme.textMuted
 
+            // A small pop on the move: the cheapest way to imply mass.
+            scale: xBehavior.running ? 1.12 : 1.0
+            Behavior on scale { NumberAnimation { duration: Theme.durFast } }
+
             Behavior on x {
+                id: xBehavior
                 NumberAnimation { duration: Theme.durFast; easing.type: Easing.OutCubic }
             }
             Behavior on color {

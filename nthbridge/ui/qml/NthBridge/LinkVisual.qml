@@ -131,6 +131,24 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         height: 40
 
+        // Glow under the track: a wide, low-alpha rule instead of a blur
+        // effect, so an idle link still reads as warm.
+        Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: parent.width
+            height: 10
+            radius: 5
+            opacity: root.connected ? 0.5 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.durSlow } }
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.5; color: Qt.rgba(root.activeColor.r, root.activeColor.g, root.activeColor.b, 0.22) }
+                GradientStop { position: 1.0; color: "transparent" }
+            }
+        }
+
         // Track
         Rectangle {
             anchors.verticalCenter: parent.verticalCenter
@@ -142,14 +160,29 @@ Item {
 
         Repeater {
             model: 3
-            delegate: Rectangle {
+            delegate: Item {
                 id: packet
-                width: 7
-                height: 7
-                radius: 3.5
-                color: root.activeColor
+                width: 15
+                height: 15
+                y: link.height / 2 - 7.5
                 opacity: 0
-                y: link.height / 2 - 3.5
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 15
+                    height: 15
+                    radius: 7.5
+                    color: Qt.rgba(root.activeColor.r, root.activeColor.g, root.activeColor.b, 0.20)
+                }
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 6
+                    height: 6
+                    radius: 3
+                    color: root.activeColor
+                    border.width: 1
+                    border.color: Qt.rgba(1, 1, 1, 0.5)
+                }
 
                 // Staggered so three packets are always in flight instead of
                 // overlapping into a single dot.
@@ -158,8 +191,8 @@ Item {
                     loops: Animation.Infinite
                     PauseAnimation { duration: index * (root.flowDuration / 3) }
                     NumberAnimation {
-                        from: -8
-                        to: link.width + 8
+                        from: -14
+                        to: link.width + 14
                         duration: root.flowDuration
                         easing.type: Easing.InOutSine
                     }
@@ -169,9 +202,9 @@ Item {
                     running: root.connected
                     loops: Animation.Infinite
                     PauseAnimation { duration: index * (root.flowDuration / 3) }
-                    NumberAnimation { from: 0; to: 0.95; duration: 220 }
+                    NumberAnimation { from: 0; to: 1.0; duration: 220 }
                     PauseAnimation { duration: root.flowDuration * 0.45 }
-                    NumberAnimation { from: 0.95; to: 0; duration: 260 }
+                    NumberAnimation { from: 1.0; to: 0; duration: 260 }
                     PauseAnimation { duration: root.flowDuration * 0.35 }
                 }
             }
@@ -186,7 +219,8 @@ Item {
             visible: root.connected
             color: Theme.surface
             border.width: 1
-            border.color: root.encrypted ? Qt.rgba(Theme.good.r, Theme.good.g, Theme.good.b, 0.5) : Theme.strokeBright
+            border.color: root.encrypted ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.55) : Theme.strokeBright
+            Behavior on border.color { ColorAnimation { duration: Theme.durBase } }
 
             Text {
                 anchors.centerIn: parent

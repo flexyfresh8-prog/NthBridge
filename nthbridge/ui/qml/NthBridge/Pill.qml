@@ -16,9 +16,14 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: height / 2
-        color: Qt.rgba(root.tone.r, root.tone.g, root.tone.b, 0.12)
         border.width: 1
-        border.color: Qt.rgba(root.tone.r, root.tone.g, root.tone.b, 0.28)
+        border.color: Qt.rgba(root.tone.r, root.tone.g, root.tone.b, 0.32)
+        gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0.0; color: Qt.rgba(root.tone.r, root.tone.g, root.tone.b, 0.20) }
+            GradientStop { position: 1.0; color: Qt.rgba(root.tone.r, root.tone.g, root.tone.b, 0.06) }
+        }
+        Behavior on border.color { ColorAnimation { duration: Theme.durBase } }
     }
 
     Row {

@@ -83,9 +83,29 @@ Window {
         id: frame
         anchors.fill: parent
         radius: window.mode === "overlay" ? Theme.radiusM : Theme.radiusL
-        color: Theme.bg
+        // The ramp lives on the frame itself: a rounded Rectangle paints its
+        // gradient inside the radius, so the corners stay round in a frameless
+        // window instead of being squared off by a child.
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: window.connected ? "#2A0910" : Theme.bgTop }
+            GradientStop { position: 0.45; color: Theme.bgMid }
+            GradientStop { position: 1.0; color: Theme.bgBottom }
+        }
         border.width: 1
-        border.color: window.mode === "overlay" ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.35) : Theme.stroke
+        border.color: window.mode === "overlay"
+                      ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.45)
+                      : (window.status === "error" ? Qt.rgba(Theme.bad.r, Theme.bad.g, Theme.bad.b, 0.55)
+                                                   : Theme.strokeBright)
+        Behavior on border.color { ColorAnimation { duration: Theme.durSlow } }
+
+        Backdrop {
+            anchors.fill: parent
+            paintBase: false
+            cornerRadius: frame.radius
+            accent: window.statusTone()
+            active: window.forwarding || window.status === "advertising"
+            alarm: window.status === "error"
+        }
 
         ColumnLayout {
             anchors.fill: parent
@@ -96,6 +116,16 @@ Window {
                 id: titleBar
                 Layout.fillWidth: true
                 Layout.preferredHeight: window.mode === "overlay" ? 30 : 46
+
+                // Scrim across the chrome so the wordmark and the window
+                // controls stay crisp over the bright top of the ramp.
+                Rectangle {
+                    anchors.fill: parent
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.34) }
+                        GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.0) }
+                    }
+                }
 
                 MouseArea {
                     anchors.fill: parent
@@ -108,6 +138,42 @@ Window {
                     anchors.leftMargin: Theme.space4
                     anchors.rightMargin: Theme.space3
                     spacing: Theme.space3
+
+                    // Brand mark: a small gradient tile that breathes while a
+                    // link is up. It is the cheapest possible "is it alive?"
+                    // signal, and it sits inside the drag area.
+                    Rectangle {
+                        visible: window.mode !== "overlay"
+                        width: 22
+                        height: 22
+                        radius: 7
+                        border.width: 1
+                        border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.55)
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: window.statusTone() }
+                            GradientStop { position: 1.0; color: Theme.accentDeep }
+                        }
+                        scale: window.forwarding ? 1.0 : 0.96
+                        Behavior on scale {
+                            NumberAnimation { duration: Theme.durBase; easing.type: Easing.OutBack }
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "N"
+                            color: "#FFFFFF"
+                            font.family: Theme.displayFamily
+                            font.pixelSize: 12
+                            font.weight: Font.Bold
+                        }
+
+                        SequentialAnimation on opacity {
+                            running: window.forwarding || window.status === "advertising"
+                            loops: Animation.Infinite
+                            NumberAnimation { from: 1.0; to: 0.55; duration: 1400; easing.type: Easing.InOutSine }
+                            NumberAnimation { from: 0.55; to: 1.0; duration: 1400; easing.type: Easing.InOutSine }
+                        }
+                    }
 
                     Text {
                         text: "NthBridge"
@@ -188,8 +254,13 @@ Window {
                     anchors.bottom: parent.bottom
                     width: parent.width
                     height: 1
-                    color: Theme.stroke
                     visible: window.mode !== "overlay"
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.30) }
+                        GradientStop { position: 0.55; color: Theme.stroke }
+                        GradientStop { position: 1.0; color: "transparent" }
+                    }
                 }
             }
 
@@ -221,24 +292,33 @@ Window {
                     Layout.fillHeight: true
                     currentIndex: window.page === "dashboard" ? 0 : (window.page === "settings" ? 1 : 2)
 
-                    Dashboard {
-                        bridge: window.bridge
-                        snap: window.snap
-                        minimal: window.mode === "minimal"
-                        onOpenSettings: window.page = "settings"
-                        onToggleForwarding: window.toggleForwarding()
+                    PageSlot {
+                        Dashboard {
+                            anchors.fill: parent
+                            bridge: window.bridge
+                            snap: window.snap
+                            minimal: window.mode === "minimal"
+                            onOpenSettings: window.page = "settings"
+                            onToggleForwarding: window.toggleForwarding()
+                        }
                     }
 
-                    SettingsPage {
-                        bridge: window.bridge
-                        settings: window.settings
-                        snap: window.snap
-                        compact: window.mode === "minimal"
+                    PageSlot {
+                        SettingsPage {
+                            anchors.fill: parent
+                            bridge: window.bridge
+                            settings: window.settings
+                            snap: window.snap
+                            compact: window.mode === "minimal"
+                        }
                     }
 
-                    DiagnosticsPage {
-                        bridge: window.bridge
-                        snap: window.snap
+                    PageSlot {
+                        DiagnosticsPage {
+                            anchors.fill: parent
+                            bridge: window.bridge
+                            snap: window.snap
+                        }
                     }
                 }
             }

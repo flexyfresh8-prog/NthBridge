@@ -24,12 +24,17 @@ Item {
 
     Rectangle {
         anchors.centerIn: parent
-        width: Math.min(textItem.implicitWidth + 32, root.width - 48)
+        width: Math.min(textItem.implicitWidth + 34, root.width - 48)
         height: 38
         radius: Theme.radiusS
-        color: Theme.raised
         border.width: 1
-        border.color: Qt.rgba(root.tone.r, root.tone.g, root.tone.b, 0.45)
+        border.color: Qt.rgba(root.tone.r, root.tone.g, root.tone.b, 0.50)
+        scale: root.shown ? 1.0 : 0.96
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: Qt.rgba(root.tone.r, root.tone.g, root.tone.b, 0.18) }
+            GradientStop { position: 1.0; color: Theme.raised }
+        }
+        Behavior on scale { NumberAnimation { duration: Theme.durBase; easing.type: Easing.OutBack } }
 
         Row {
             anchors.centerIn: parent

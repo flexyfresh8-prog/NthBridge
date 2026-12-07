@@ -1,7 +1,14 @@
 import QtQuick
 import NthBridge
 
-/* Flat button with three intents and a honest disabled state. */
+/*
+  Flat button with four intents and an honest disabled state.
+
+  Motion is limited to three things a person can actually read: the face
+  warms on hover, it compresses a few percent on press, and a soft glow fades
+  in behind filled buttons. All of it is transform-and-opacity work, so a
+  button never costs a layout pass on the forwarding hot path.
+*/
 Item {
     id: root
 
@@ -23,25 +30,69 @@ Item {
         return Theme.strokeBright
     }
     readonly property bool filled: variant === "primary" || variant === "danger"
+    readonly property bool lifted: mouse.containsMouse && root.enabled && !root.busy
+
+    // -- glow behind filled buttons ---------------------------------------
+    Rectangle {
+        anchors.fill: face
+        anchors.margins: -3
+        radius: Theme.radiusS + 3
+        visible: root.filled
+        color: "transparent"
+        border.width: 1
+        border.color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.5)
+        opacity: root.lifted ? 0.9 : 0
+        Behavior on opacity { NumberAnimation { duration: Theme.durBase; easing.type: Easing.OutCubic } }
+    }
 
     Rectangle {
         id: face
         anchors.fill: parent
         radius: Theme.radiusS
-        color: {
-            if (root.filled) {
-                if (!root.enabled) return Theme.sunken
-                return mouse.pressed ? Qt.darker(root.accentColor, 1.18) : root.accentColor
-            }
-            if (root.variant === "ghost") {
-                return mouse.containsMouse ? Qt.rgba(1, 1, 1, 0.04) : "transparent"
-            }
-            return mouse.containsMouse ? Theme.raised : Theme.surface
-        }
+        scale: mouse.pressed && root.enabled ? 0.97 : 1.0
         border.width: root.filled || root.variant === "ghost" ? 0 : 1
         border.color: root.variant === "danger" ? Qt.rgba(Theme.bad.r, Theme.bad.g, Theme.bad.b, 0.5) : Theme.strokeBright
 
+        gradient: root.filled
+                  ? filledGradient
+                  : null
+        color: root.filled ? "transparent" : (root.variant === "ghost"
+                                               ? (mouse.containsMouse ? Qt.rgba(1, 1, 1, 0.05) : "transparent")
+                                               : (mouse.containsMouse ? Theme.raised : Theme.surface))
+
+        Gradient {
+            id: filledGradient
+            GradientStop {
+                position: 0.0
+                color: root.enabled ? (root.lifted ? Qt.lighter(root.accentColor, 1.12) : root.accentColor)
+                                    : Theme.sunken
+            }
+            GradientStop {
+                position: 1.0
+                color: root.enabled ? Theme.mix(root.accentColor, Theme.accentDeep, 0.45) : Theme.sunken
+            }
+        }
+
         Behavior on color { ColorAnimation { duration: Theme.durFast } }
+        Behavior on scale { NumberAnimation { duration: Theme.durFast; easing.type: Easing.OutCubic } }
+
+        // Press flash: a brief wash of light so a click feels acknowledged
+        // even when the action behind it is asynchronous.
+        Rectangle {
+            id: flash
+            anchors.fill: parent
+            radius: face.radius
+            color: "#FFFFFF"
+            opacity: 0
+            Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutQuad } }
+
+            Connections {
+                target: mouse
+                function onPressed() { if (root.enabled) flash.opacity = 0.16 }
+                function onReleased() { flash.opacity = 0 }
+                function onCanceled() { flash.opacity = 0 }
+            }
+        }
 
         Row {
             anchors.centerIn: parent

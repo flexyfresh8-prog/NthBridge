@@ -52,6 +52,7 @@ Item {
 
                 SectionCard {
                     Layout.fillWidth: true
+                    live: root.snap.forwarding === true
                     title: "Link"
                     subtitle: root.link.peerName ? root.link.peerName + " · " + (root.link.peerAddress || "") : "No device connected"
                     trailing: root.link.rssi !== null && root.link.rssi !== undefined ? root.link.rssi + " dBm" : ""
