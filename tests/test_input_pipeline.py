@@ -161,22 +161,22 @@ class TestMousePipeline:
         pipeline = InputPipeline()
         pipeline.mouse_move(3, -7)
         payload = pipeline.take_reports(0)[0].payload
-        _, dx, dy, _ = struct.unpack("<Bbbb", payload)
+        _, dx, dy, _, _ = struct.unpack("<Bhhbb", payload)
         assert (dx, dy) == (3, -7)
 
     def test_large_delta_is_split_into_descriptor_sized_chunks(self):
         pipeline = InputPipeline()
-        pipeline.mouse_move(300, 0)
+        pipeline.mouse_move(70000, 0)
         reports = pipeline.take_reports(0)
-        deltas = [struct.unpack("<Bbbb", r.payload)[1] for r in reports]
-        assert deltas == [127, 127, 46]
+        deltas = [struct.unpack("<Bhhbb", r.payload)[1] for r in reports]
+        assert deltas == [32767, 32767, 4466]
 
     def test_split_preserves_diagonal_ratio(self):
         pipeline = InputPipeline()
         pipeline.mouse_move(200, -100)
         total_x = total_y = 0
         for report in pipeline.take_reports(0):
-            _, dx, dy, _ = struct.unpack("<Bbbb", report.payload)
+            _, dx, dy, _, _ = struct.unpack("<Bhhbb", report.payload)
             total_x += dx
             total_y += dy
         assert total_x == 200
@@ -189,13 +189,13 @@ class TestMousePipeline:
         assert pipeline.take_reports(0) == []
         assert pipeline.has_pending_motion() is True
         pipeline.mouse_move(1, 1)
-        _, dx, dy, _ = struct.unpack("<Bbbb", pipeline.take_reports(1)[0].payload)
+        _, dx, dy, _, _ = struct.unpack("<Bhhbb", pipeline.take_reports(1)[0].payload)
         assert (dx, dy) == (1, 1)
 
     def test_sensitivity_above_one_amplifies(self):
         pipeline = InputPipeline(sensitivity=3.0)
         pipeline.mouse_move(4, -2)
-        _, dx, dy, _ = struct.unpack("<Bbbb", pipeline.take_reports(0)[0].payload)
+        _, dx, dy, _, _ = struct.unpack("<Bhhbb", pipeline.take_reports(0)[0].payload)
         assert (dx, dy) == (12, -6)
 
     def test_buttons_are_bitmasked(self):
@@ -210,11 +210,11 @@ class TestMousePipeline:
     def test_wheel_is_scaled_and_invertible(self):
         pipeline = InputPipeline(scroll_step=1.0)
         pipeline.wheel(120)
-        assert struct.unpack("<Bbbb", pipeline.take_reports(0)[0].payload)[3] == 1
+        assert struct.unpack("<Bhhbb", pipeline.take_reports(0)[0].payload)[3] == 1
 
         inverted = InputPipeline(invert_scroll=True)
         inverted.wheel(120)
-        assert struct.unpack("<Bbbb", inverted.take_reports(0)[0].payload)[3] == -1
+        assert struct.unpack("<Bhhbb", inverted.take_reports(0)[0].payload)[3] == -1
 
     def test_rate_limit_defers_but_never_drops_motion(self):
         pipeline = InputPipeline(mouse_rate_limit_hz=125)
@@ -226,4 +226,4 @@ class TestMousePipeline:
         assert pipeline.has_pending_motion() is True
         # ...but the motion is still pending and arrives on the next window.
         later = pipeline.take_reports(8_000_000)
-        assert struct.unpack("<Bbbb", later[0].payload)[1] == 5
+        assert struct.unpack("<Bhhbb", later[0].payload)[1] == 5

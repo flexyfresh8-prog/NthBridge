@@ -15,6 +15,7 @@ from nthbridge.input.keymap import MODIFIER_USAGES
 
 MAX_KEYS = 6
 MAX_AXIS_CHUNK = hid.AXIS_MAX
+MAX_WHEEL_CHUNK = hid.WHEEL_MAX
 #: Hard cap on how many mouse reports a single flush may produce. Anything
 #: beyond this stays queued for the next flush instead of flooding the link.
 MAX_MOUSE_REPORTS_PER_FLUSH = 16
@@ -231,7 +232,7 @@ class InputPipeline:
             while emitted < MAX_MOUSE_REPORTS_PER_FLUSH:
                 chunk_x = max(-MAX_AXIS_CHUNK, min(MAX_AXIS_CHUNK, dx))
                 chunk_y = max(-MAX_AXIS_CHUNK, min(MAX_AXIS_CHUNK, dy))
-                chunk_w = max(-MAX_AXIS_CHUNK, min(MAX_AXIS_CHUNK, wheel))
+                chunk_w = max(-MAX_WHEEL_CHUNK, min(MAX_WHEEL_CHUNK, wheel))
                 if not (chunk_x or chunk_y or chunk_w or self._mouse_buttons):
                     # Still emit a button-only report if buttons changed.
                     if emitted:

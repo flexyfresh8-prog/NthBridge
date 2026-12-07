@@ -44,11 +44,19 @@ class HidService(gatt.TemplateService):
         report_map: bytes | None = None,
         on_output_report: Callable[[int, bytes], None] | None = None,
         on_control_point: Callable[[int], None] | None = None,
+        mouse_only: bool = False,
     ) -> None:
-        self.report_map = report_map or hid.build_report_descriptor()
-        # Validate before advertising: a malformed map is silently ignored by
-        # iPadOS, which is impossible to debug from the tablet side.
-        hid.validate_report_descriptor(self.report_map)
+        self._mouse_only = mouse_only
+        if report_map is not None:
+            self.report_map = report_map
+        elif mouse_only:
+            self.report_map = hid.build_mouse_only_descriptor()
+        else:
+            self.report_map = hid.build_report_descriptor()
+        if mouse_only:
+            hid.parse_report_descriptor(self.report_map)
+        else:
+            hid.validate_report_descriptor(self.report_map)
 
         self._on_output_report = on_output_report
         self._on_control_point = on_control_point
@@ -106,29 +114,36 @@ class HidService(gatt.TemplateService):
             self.protocol_mode_characteristic,
         ]
 
-        for report_id in (
-            hid.REPORT_ID_KEYBOARD,
-            hid.REPORT_ID_MOUSE,
-            hid.REPORT_ID_CONSUMER,
-        ):
-            self.input_reports[report_id] = self._make_input_report(report_id)
-            characteristics.append(self.input_reports[report_id])
+        if mouse_only:
+            self.input_reports[0x01] = self._make_input_report(0x01)
+            characteristics.append(self.input_reports[0x01])
+        else:
+            for report_id in (
+                hid.REPORT_ID_KEYBOARD,
+                hid.REPORT_ID_MOUSE,
+                hid.REPORT_ID_CONSUMER,
+            ):
+                self.input_reports[report_id] = self._make_input_report(report_id)
+                characteristics.append(self.input_reports[report_id])
 
-        self.output_reports[hid.REPORT_ID_KEYBOARD] = self._make_output_report(
-            hid.REPORT_ID_KEYBOARD
-        )
-        characteristics.append(self.output_reports[hid.REPORT_ID_KEYBOARD])
+            self.output_reports[hid.REPORT_ID_KEYBOARD] = self._make_output_report(
+                hid.REPORT_ID_KEYBOARD
+            )
+            characteristics.append(self.output_reports[hid.REPORT_ID_KEYBOARD])
 
         super().__init__(characteristics)
 
     # -- construction ------------------------------------------------------
 
     def _make_input_report(self, report_id: int) -> gatt.Characteristic:
-        size = {
-            hid.REPORT_ID_KEYBOARD: hid.KEYBOARD_REPORT_SIZE,
-            hid.REPORT_ID_MOUSE: hid.MOUSE_REPORT_SIZE,
-            hid.REPORT_ID_CONSUMER: hid.CONSUMER_REPORT_SIZE,
-        }[report_id]
+        if getattr(self, "_mouse_only", False):
+            size = hid.MOUSE_REPORT_SIZE
+        else:
+            size = {
+                hid.REPORT_ID_KEYBOARD: hid.KEYBOARD_REPORT_SIZE,
+                hid.REPORT_ID_MOUSE: hid.MOUSE_REPORT_SIZE,
+                hid.REPORT_ID_CONSUMER: hid.CONSUMER_REPORT_SIZE,
+            }[report_id]
         self._last_report[report_id] = bytes(size)
         return gatt.Characteristic(
             gatt.GATT_REPORT_CHARACTERISTIC,

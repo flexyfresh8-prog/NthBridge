@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from nthbridge.backends.base import Backend, BackendInfo
-from nthbridge.backends.bumble_ble import BumbleBleBackend
+from nthbridge.backends.bumble_ble import BumbleBleBackend, BumbleBleMouseBackend
 from nthbridge.backends.bumble_classic import BumbleClassicBackend
 from nthbridge.backends.winrt_ble import WinRtBleBackend
 from nthbridge.backends.raw_hci_ble import RawHciBleBackend
 
-_BACKENDS = [BumbleBleBackend, WinRtBleBackend, BumbleClassicBackend, RawHciBleBackend]
+_BACKENDS = [BumbleBleBackend, BumbleBleMouseBackend, WinRtBleBackend, BumbleClassicBackend, RawHciBleBackend]
 
 UNSUPPORTED = [
     BackendInfo(key="win_classic_native", label="Windows native Classic HID",

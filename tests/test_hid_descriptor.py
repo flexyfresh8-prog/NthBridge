@@ -33,25 +33,25 @@ def test_keyboard_report_is_eight_bytes_with_six_key_slots():
 
 def test_mouse_report_has_buttons_axes_and_wheel():
     layout = hid.validate_report_descriptor()[(2, "input")]
-    assert layout.size_bytes == 4
+    assert layout.size_bytes == 7
     report = hid.mouse_report(buttons=0x05, dx=120, dy=-40, wheel=1)
-    assert len(report) == 4
-    buttons, dx, dy, wheel = struct.unpack("<BbbB", report)
-    assert (buttons, dx, dy, wheel) == (0x05, 120, -40, 1)
+    assert len(report) == 7
+    buttons, dx, dy, wheel, pan = struct.unpack("<Bhhbb", report)
+    assert (buttons, dx, dy, wheel, pan) == (0x05, 120, -40, 1, 0)
 
 
 def test_mouse_axis_is_clamped_to_descriptor_range():
     # -127..127 is what the descriptor declares; anything larger must be split
     # by the pipeline, never silently wrapped by the encoder.
-    report = hid.mouse_report(0, 2000, -2000, 0)
-    _, dx, dy, _ = struct.unpack("<BbbB", report)
-    assert dx == 127
-    assert dy == -127
+    report = hid.mouse_report(0, 40000, -40000, 0)
+    _, dx, dy, _, _ = struct.unpack("<Bhhbb", report)
+    assert dx == 32767
+    assert dy == -32767
 
 
 def test_mouse_wheel_clamps_to_signed_byte():
     report = hid.mouse_report(0, 0, 0, 900)
-    assert struct.unpack("<BbbB", report)[3] == 127
+    assert struct.unpack("<Bhhbb", report)[3] == 127
 
 
 def test_consumer_report_carries_usage_little_endian():

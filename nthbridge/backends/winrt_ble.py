@@ -35,13 +35,8 @@ REPORT_REFERENCE = _u16(0x2908)
 
 
 def canonical_mouse_to_winrt(payload):
-    buttons = payload[0] & 0x07
-    dx = int.from_bytes(payload[1:2], "little", signed=True)
-    dy = int.from_bytes(payload[2:3], "little", signed=True)
-    wheel = int.from_bytes(payload[3:4], "little", signed=True)
-    return (bytes([buttons]) + dx.to_bytes(2, "little", signed=True)
-            + dy.to_bytes(2, "little", signed=True)
-            + wheel.to_bytes(1, "little", signed=True) + b"\x00")
+    """Canonical mouse is now the same 7-byte 16-bit WinRT layout; passthrough."""
+    return bytes(payload)
 
 
 WINRT_REPORT_MAP = bytes([

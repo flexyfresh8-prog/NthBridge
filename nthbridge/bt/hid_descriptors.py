@@ -26,7 +26,7 @@ REPORT_ID_MOUSE = 2
 REPORT_ID_CONSUMER = 3
 
 KEYBOARD_REPORT_SIZE = 8  # modifiers, reserved, 6 key slots
-MOUSE_REPORT_SIZE = 4  # buttons, dx, dy, wheel
+MOUSE_REPORT_SIZE = 7  # buttons, dx(int16), dy(int16), wheel(int8), pan(int8)
 CONSUMER_REPORT_SIZE = 2  # 16-bit usage
 
 # ---------------------------------------------------------------------------
@@ -86,86 +86,42 @@ USAGE_WHEEL = 0x38
 
 
 def build_keyboard_collection() -> bytes:
-    """8-byte keyboard report: 8 modifier bits, 1 pad byte, 6 usage slots."""
-    return b"".join(
-        [
-            _item(0x0, TYPE_GLOBAL, PAGE_GENERIC_DESKTOP),  # Usage Page (Generic Desktop)
-            _item(0x0, TYPE_LOCAL, USAGE_KEYBOARD),  # Usage (Keyboard)
-            _item(TAG_COLLECTION, TYPE_MAIN, 0x01),  # Collection (Application)
-            _item(0x8, TYPE_GLOBAL, REPORT_ID_KEYBOARD),  # Report ID (1)
-            # --- Modifier byte -------------------------------------------------
-            _item(0x0, TYPE_GLOBAL, PAGE_KEYBOARD),  # Usage Page (Keyboard/Keypad)
-            _item(0x1, TYPE_LOCAL, 0xE0, 1),  # Usage Minimum (Left Control)
-            _item(0x2, TYPE_LOCAL, 0xE7, 1),  # Usage Maximum (Right GUI)
-            _item(0x1, TYPE_GLOBAL, 0),  # Logical Minimum (0)
-            _item(0x2, TYPE_GLOBAL, 1),  # Logical Maximum (1)
-            _item(0x7, TYPE_GLOBAL, 1),  # Report Size (1)
-            _item(0x9, TYPE_GLOBAL, 8),  # Report Count (8)
-            _item(TAG_INPUT, TYPE_MAIN, 0x02),  # Input (Data,Var,Abs)
-            # --- Reserved byte -------------------------------------------------
-            _item(0x7, TYPE_GLOBAL, 8),  # Report Size (8)
-            _item(0x9, TYPE_GLOBAL, 1),  # Report Count (1)
-            _item(TAG_INPUT, TYPE_MAIN, 0x03),  # Input (Const,Var,Abs)
-            # --- Six key slots --------------------------------------------------
-            _item(0x0, TYPE_GLOBAL, PAGE_KEYBOARD),
-            _item(0x1, TYPE_LOCAL, 0x00, 1),  # Usage Minimum (0)
-            _item(0x2, TYPE_LOCAL, 0xFF, 1),  # Usage Maximum (0xFF)
-            _item(0x1, TYPE_GLOBAL, 0),  # Logical Minimum (0)
-            _u16(0x00FF),  # Logical Maximum (255)
-            _item(0x7, TYPE_GLOBAL, 8),  # Report Size (8)
-            _item(0x9, TYPE_GLOBAL, 6),  # Report Count (6)
-            _item(TAG_INPUT, TYPE_MAIN, 0x00),  # Input (Data,Array,Abs)
-            # --- LED output report ---------------------------------------------
-            _item(0x0, TYPE_GLOBAL, PAGE_LED),
-            _item(0x1, TYPE_LOCAL, 0x01, 1),  # Usage Minimum (Num Lock)
-            _item(0x2, TYPE_LOCAL, 0x05, 1),  # Usage Maximum (Kana)
-            _item(0x9, TYPE_GLOBAL, 5),  # Report Count (5)
-            _item(0x7, TYPE_GLOBAL, 1),  # Report Size (1)
-            _item(TAG_OUTPUT, TYPE_MAIN, 0x02),  # Output (Data,Var,Abs)
-            _item(0x9, TYPE_GLOBAL, 1),  # Report Count (1)
-            _item(0x7, TYPE_GLOBAL, 3),  # Report Size (3)
-            _item(TAG_OUTPUT, TYPE_MAIN, 0x01),  # Output (Const,Var,Abs)
-            _item(TAG_END_COLLECTION, TYPE_MAIN, 0),
-        ]
-    )
+    """8-byte keyboard report. LED output block sits between the reserved byte
+    and the key array (boot-keyboard layout verified working on iPadOS)."""
+    return b"".join([
+        _item(0x0, TYPE_GLOBAL, PAGE_GENERIC_DESKTOP), _item(0x0, TYPE_LOCAL, USAGE_KEYBOARD),
+        _item(TAG_COLLECTION, TYPE_MAIN, 0x01), _item(0x8, TYPE_GLOBAL, REPORT_ID_KEYBOARD),
+        _item(0x0, TYPE_GLOBAL, PAGE_KEYBOARD), _item(0x1, TYPE_LOCAL, 0xE0, 1), _item(0x2, TYPE_LOCAL, 0xE7, 1),
+        _item(0x1, TYPE_GLOBAL, 0), _item(0x2, TYPE_GLOBAL, 1), _item(0x7, TYPE_GLOBAL, 1), _item(0x9, TYPE_GLOBAL, 8),
+        _item(TAG_INPUT, TYPE_MAIN, 0x02),
+        _item(0x7, TYPE_GLOBAL, 8), _item(0x9, TYPE_GLOBAL, 1), _item(TAG_INPUT, TYPE_MAIN, 0x03),
+        _item(0x1, TYPE_GLOBAL, 0), _item(0x2, TYPE_GLOBAL, 1), _item(0x9, TYPE_GLOBAL, 5), _item(0x7, TYPE_GLOBAL, 1),
+        _item(0x0, TYPE_GLOBAL, PAGE_LED), _item(0x1, TYPE_LOCAL, 0x01, 1), _item(0x2, TYPE_LOCAL, 0x05, 1),
+        _item(TAG_OUTPUT, TYPE_MAIN, 0x02), _item(0x9, TYPE_GLOBAL, 1), _item(0x7, TYPE_GLOBAL, 3), _item(TAG_OUTPUT, TYPE_MAIN, 0x01),
+        _item(0x9, TYPE_GLOBAL, 6), _item(0x7, TYPE_GLOBAL, 8), _item(0x1, TYPE_GLOBAL, 0), _item(0x2, TYPE_GLOBAL, 0x65),
+        _item(0x0, TYPE_GLOBAL, PAGE_KEYBOARD), _item(0x1, TYPE_LOCAL, 0x00, 1), _item(0x2, TYPE_LOCAL, 0x65, 1),
+        _item(TAG_INPUT, TYPE_MAIN, 0x00), _item(TAG_END_COLLECTION, TYPE_MAIN, 0),
+    ])
 
 
 def build_mouse_collection() -> bytes:
-    """Relative mouse report: 5 buttons + 3 pad bits, dx, dy, wheel (int8)."""
-    return b"".join(
-        [
-            _item(0x0, TYPE_GLOBAL, PAGE_GENERIC_DESKTOP),
-            _item(0x0, TYPE_LOCAL, USAGE_MOUSE),
-            _item(TAG_COLLECTION, TYPE_MAIN, 0x01),  # Collection (Application)
-            _item(0x8, TYPE_GLOBAL, REPORT_ID_MOUSE),
-            _item(0x0, TYPE_LOCAL, USAGE_POINTER),
-            _item(TAG_COLLECTION, TYPE_MAIN, 0x00),  # Collection (Physical)
-            # --- Buttons -------------------------------------------------------
-            _item(0x0, TYPE_GLOBAL, PAGE_BUTTON),
-            _item(0x1, TYPE_LOCAL, 0x01, 1),
-            _item(0x2, TYPE_LOCAL, 0x05, 1),
-            _item(0x1, TYPE_GLOBAL, 0),
-            _item(0x2, TYPE_GLOBAL, 1),
-            _item(0x9, TYPE_GLOBAL, 5),
-            _item(0x7, TYPE_GLOBAL, 1),
-            _item(TAG_INPUT, TYPE_MAIN, 0x02),
-            _item(0x9, TYPE_GLOBAL, 1),
-            _item(0x7, TYPE_GLOBAL, 3),
-            _item(TAG_INPUT, TYPE_MAIN, 0x03),
-            # --- Axes (relative) -----------------------------------------------
-            _item(0x0, TYPE_GLOBAL, PAGE_GENERIC_DESKTOP),
-            _item(0x0, TYPE_LOCAL, USAGE_X),
-            _item(0x0, TYPE_LOCAL, USAGE_Y),
-            _item(0x0, TYPE_LOCAL, USAGE_WHEEL),
-            _item(0x1, TYPE_GLOBAL, -127),
-            _item(0x2, TYPE_GLOBAL, 127),
-            _item(0x7, TYPE_GLOBAL, 8),
-            _item(0x9, TYPE_GLOBAL, 3),
-            _item(TAG_INPUT, TYPE_MAIN, 0x06),  # Input (Data,Var,Rel)
-            _item(TAG_END_COLLECTION, TYPE_MAIN, 0),
-            _item(TAG_END_COLLECTION, TYPE_MAIN, 0),
-        ]
-    )
+    """Relative mouse: 3 buttons + 5 pad, int16 X/Y, int8 wheel, int8 AC pan.
+    Matches the descriptor verified working on real iPads (windows-ble-hid)."""
+    return b"".join([
+        _item(0x0, TYPE_GLOBAL, PAGE_GENERIC_DESKTOP), _item(0x0, TYPE_LOCAL, USAGE_MOUSE),
+        _item(TAG_COLLECTION, TYPE_MAIN, 0x01), _item(0x8, TYPE_GLOBAL, REPORT_ID_MOUSE),
+        _item(0x0, TYPE_LOCAL, USAGE_POINTER), _item(TAG_COLLECTION, TYPE_MAIN, 0x00),
+        _item(0x0, TYPE_GLOBAL, PAGE_BUTTON), _item(0x1, TYPE_LOCAL, 0x01, 1), _item(0x2, TYPE_LOCAL, 0x03, 1),
+        _item(0x1, TYPE_GLOBAL, 0), _item(0x2, TYPE_GLOBAL, 1), _item(0x9, TYPE_GLOBAL, 3), _item(0x7, TYPE_GLOBAL, 1),
+        _item(TAG_INPUT, TYPE_MAIN, 0x02), _item(0x9, TYPE_GLOBAL, 1), _item(0x7, TYPE_GLOBAL, 5), _item(TAG_INPUT, TYPE_MAIN, 0x03),
+        _item(0x0, TYPE_GLOBAL, PAGE_GENERIC_DESKTOP), _item(0x0, TYPE_LOCAL, USAGE_X), _item(0x0, TYPE_LOCAL, USAGE_Y),
+        _item(0x1, TYPE_GLOBAL, -32767, 2), _item(0x2, TYPE_GLOBAL, 32767, 2), _item(0x7, TYPE_GLOBAL, 16), _item(0x9, TYPE_GLOBAL, 2),
+        _item(TAG_INPUT, TYPE_MAIN, 0x06),
+        _item(0x0, TYPE_LOCAL, USAGE_WHEEL), _item(0x1, TYPE_GLOBAL, -127), _item(0x2, TYPE_GLOBAL, 127),
+        _item(0x7, TYPE_GLOBAL, 8), _item(0x9, TYPE_GLOBAL, 1), _item(TAG_INPUT, TYPE_MAIN, 0x06),
+        _item(0x0, TYPE_GLOBAL, PAGE_CONSUMER), _item(0x0, TYPE_LOCAL, 0x0238, 2), _item(TAG_INPUT, TYPE_MAIN, 0x06),
+        _item(TAG_END_COLLECTION, TYPE_MAIN, 0), _item(TAG_END_COLLECTION, TYPE_MAIN, 0),
+    ])
 
 
 def build_consumer_collection() -> bytes:
@@ -213,8 +169,10 @@ MOUSE_BUTTON_MIDDLE = 0x04
 MOUSE_BUTTON_BACK = 0x08
 MOUSE_BUTTON_FORWARD = 0x10
 
-AXIS_MIN = -127
-AXIS_MAX = 127
+AXIS_MIN = -32767
+AXIS_MAX = 32767
+WHEEL_MIN = -127
+WHEEL_MAX = 127
 
 EMPTY_KEYBOARD_REPORT = bytes(KEYBOARD_REPORT_SIZE)
 EMPTY_MOUSE_REPORT = bytes(MOUSE_REPORT_SIZE)
@@ -233,26 +191,13 @@ def keyboard_report(modifiers: int, keycodes: list[int] | tuple[int, ...]) -> by
     return bytes([modifiers, 0x00, *keys])
 
 
-def mouse_report(
-    buttons: int, dx: int, dy: int, wheel: int = 0
-) -> bytes:
-    """Encode a 4-byte relative mouse report (without the report ID byte).
-
-    Axis values are clamped to the int8 range declared by the descriptor.
-    Callers that need larger deltas split the move across reports; the
-    accumulator in :mod:`nthbridge.input.pipeline` does exactly that.
-    """
-    def clamp(value: int) -> int:
-        return max(AXIS_MIN, min(AXIS_MAX, int(value)))
-
-    return bytes(
-        [
-            buttons & 0x1F,
-            clamp(dx) & 0xFF,
-            clamp(dy) & 0xFF,
-            clamp(wheel) & 0xFF,
-        ]
-    )
+def mouse_report(buttons: int, dx: int, dy: int, wheel: int = 0, pan: int = 0) -> bytes:
+    """Encode a 7-byte relative mouse report (without the report ID byte).
+    X/Y are int16 (+/-32767); wheel and AC pan are int8 (+/-127)."""
+    def clamp16(v): return max(AXIS_MIN, min(AXIS_MAX, int(v)))
+    def clamp8(v): return max(WHEEL_MIN, min(WHEEL_MAX, int(v)))
+    return (bytes([buttons & 0x07]) + clamp16(dx).to_bytes(2, "little", signed=True)
+            + clamp16(dy).to_bytes(2, "little", signed=True) + bytes([clamp8(wheel) & 0xFF, clamp8(pan) & 0xFF]))
 
 
 def consumer_report(usage: int) -> bytes:
@@ -280,6 +225,12 @@ HID_INFORMATION = bytes(
 #: surfaces most reliably in Settings > Bluetooth.
 APPEARANCE_HID_KEYBOARD = 0x03C1
 APPEARANCE_HID_GENERIC = 0x03C0
+APPEARANCE_HID_MOUSE = 0x03C2
+
+
+def build_mouse_only_descriptor() -> bytes:
+    """Minimal single-report mouse descriptor for the iPadOS acceptance probe."""
+    return build_mouse_collection().replace(bytes([0x85, REPORT_ID_MOUSE]), bytes([0x85, 0x01]), 1)
 
 
 # ---------------------------------------------------------------------------

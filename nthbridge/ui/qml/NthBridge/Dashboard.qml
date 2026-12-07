@@ -21,6 +21,7 @@ Item {
     readonly property var hci: snap.hci || ({})
     readonly property var driver: snap.driver || ({})
     readonly property var stages: snap.stages || ({})
+    readonly property var trace: snap.trace || ({})
     property bool showDiag: false
     property var backendList: bridge ? bridge.backends : []
 
@@ -139,6 +140,46 @@ Item {
                             variant: "secondary"
                             Layout.fillWidth: true
                             onClicked: root.showDiag = !root.showDiag
+                        }
+
+                        ColumnLayout {
+                            width: parent.width
+                            visible: root.showDiag
+                            spacing: 1
+                            Text {
+                                text: "Protocol trace (host-side acceptance)"
+                                color: Theme.textFaint
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.fsMicro
+                            }
+                            Text {
+                                width: parent.width
+                                text: "encrypted: " + (root.trace.encrypted === true ? "yes" : "no")
+                                      + "  ·  Report Map reads: " + (root.trace.reportMapReads || 0)
+                                      + "  ·  HID Info reads: " + (root.trace.hidInfoReads || 0)
+                                color: root.trace.encrypted === true ? Theme.textMuted : Theme.warn
+                                font.family: Theme.monoFamily
+                                font.pixelSize: Theme.fsMicro
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                width: parent.width
+                                text: "CCCD writes: " + (root.trace.cccdWrites ? root.trace.cccdWrites.length : 0)
+                                      + "  ·  notifications: " + (root.trace.notifications || 0)
+                                      + "  ·  TX completions: " + (root.trace.txCompletions || 0)
+                                color: Theme.textMuted
+                                font.family: Theme.monoFamily
+                                font.pixelSize: Theme.fsMicro
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                width: parent.width
+                                text: "Submitted != delivered. Report Map reads = 0: iPadOS never read the descriptor. CCCD writes = 0: never subscribed. encrypted = no: input is ignored."
+                                color: Theme.textFaint
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.fsMicro
+                                wrapMode: Text.WordWrap
+                            }
                         }
 
                         ColumnLayout {

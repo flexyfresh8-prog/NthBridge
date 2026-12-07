@@ -101,6 +101,8 @@ class PeripheralSettings:
     transport: str = "usb:8087:0026"
     name: str = "NthBridge"
     address: str = ""  # static random address, persisted by the caller
+    irk: str = ""  # identity resolving key, persisted by the caller
+    mouse_only: bool = False  # minimal single-mouse diagnostic peripheral
     keystore: str = ""
     auto_reconnect: bool = True
     request_2m_phy: bool = True
@@ -152,7 +154,8 @@ class HciPeripheral:
         config = device.DeviceConfiguration(
             name=self.settings.name,
             address=self._static_address(),
-            irk=secrets.token_bytes(16),
+            irk=self._persistent_irk(),
+            identity_address_type=pairing.PairingConfig.AddressType.RANDOM,
             keystore=self.settings.keystore or None,
             io_capability=pairing.PairingDelegate.IoCapability.NO_OUTPUT_NO_INPUT,
             le_enabled=True,
@@ -191,10 +194,12 @@ class HciPeripheral:
 
         self.service = HidService(
             on_output_report=self._on_output_report,
+            mouse_only=self.settings.mouse_only,
         )
         self.device.add_service(self.service)
         self.service.bind()
-        self._add_hid_companion_services()
+        if not self.settings.mouse_only:
+            self._add_hid_companion_services()
 
         self.device.on(self.device.EVENT_CONNECTION, self._handle_connection)
         self.device.on(self.device.EVENT_CONNECTION_FAILURE, self._handle_connection_failure)
@@ -265,6 +270,22 @@ class HciPeripheral:
             self.settings.address = value
         return hci.Address(value, hci.Address.RANDOM_DEVICE_ADDRESS)
 
+    def _persistent_irk(self) -> bytes:
+        # IRK is part of our distributed identity; it must be stable across
+        # restarts or a bonded host's stored identity no longer matches us.
+        value = getattr(self.settings, "irk", "") or ""
+        if value:
+            try:
+                return bytes.fromhex(value)
+            except ValueError:
+                pass
+        irk = secrets.token_bytes(16)
+        try:
+            self.settings.irk = irk.hex()
+        except Exception:
+            pass
+        return irk
+
     def _install_keystore(self) -> None:
         assert self.device is not None
         if not self.settings.keystore:
@@ -318,7 +339,10 @@ class HciPeripheral:
                     ),
                     # Appearance takes (category, subcategory); 0x03C1 is
                     # HUMAN_INTERFACE_DEVICE / KEYBOARD.
-                    data_types.Appearance.from_int(hid.APPEARANCE_HID_KEYBOARD),
+                    data_types.Appearance.from_int(
+                        hid.APPEARANCE_HID_MOUSE if self.settings.mouse_only
+                        else hid.APPEARANCE_HID_KEYBOARD
+                    ),
                     data_types.CompleteLocalName(self.settings.name),
                 ]
             )

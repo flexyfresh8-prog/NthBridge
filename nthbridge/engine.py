@@ -89,6 +89,7 @@ class Snapshot:
     backend_support: str = ""
     stages: dict = field(default_factory=dict)
     driver: dict = field(default_factory=dict)
+    trace: dict = field(default_factory=dict)
 
 
 class BridgeEngine:
@@ -612,6 +613,7 @@ class BridgeEngine:
             backend_support=self.backend.info.support if self.backend else "",
             stages=self.backend.stages_map() if self.backend else {},
             driver=self._driver_info.as_dict() if getattr(self, "_driver_info", None) else {},
+            trace=self.backend.trace_summary() if self.backend and hasattr(self.backend, "trace_summary") else {},
         )
 
     # -- settings ----------------------------------------------------------

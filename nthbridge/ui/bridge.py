@@ -253,6 +253,7 @@ class Bridge(QObject):
             "backendSupport": snapshot.backend_support,
             "stages": snapshot.stages,
             "driver": snapshot.driver,
+            "trace": snapshot.trace,
         }
 
     # -- commands ----------------------------------------------------------

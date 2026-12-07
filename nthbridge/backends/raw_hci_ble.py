@@ -106,7 +106,7 @@ class GattDb:
         self._add(0x2A4B, self.report_map)
         self._add(UUID_CHARACTERISTIC, bytes([0x04]) + struct.pack("<H", 0) + struct.pack("<H", 0x2A4C))
         self._add(0x2A4C, b"", "w")
-        for rid, size in ((1, 8), (2, 4), (3, 2)):
+        for rid, size in ((1, 8), (2, 7), (3, 2)):
             decl = self._add(UUID_CHARACTERISTIC, bytes([0x12]) + struct.pack("<H", 0) + struct.pack("<H", 0x2A4D))
             val_handle = self._add(0x2A4D, bytes(size), "rn")
             self.attrs[decl - 1][3] = bytes([0x12]) + struct.pack("<H", val_handle) + struct.pack("<H", 0x2A4D)

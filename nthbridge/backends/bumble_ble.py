@@ -11,6 +11,7 @@ import logging
 from nthbridge import paths
 from nthbridge.backends.base import Backend, BackendInfo, report_parts
 from nthbridge.bt.link import HidLink
+from nthbridge.bt.trace import ProtocolTrace
 from nthbridge.bt.peripheral import HciPeripheral, PeripheralSettings
 from nthbridge.input.pipeline import Report
 
@@ -32,7 +33,9 @@ class BumbleBleBackend(Backend):
     async def open(self):
         ps = PeripheralSettings(
             transport=self.settings.transport, name=self.settings.device_name,
-            address=self.settings.static_address, keystore=str(paths.keystore_path()),
+            address=self.settings.static_address, irk=getattr(self.settings,'irk',''),
+            mouse_only=getattr(self, 'mouse_only', False),
+            keystore=str(paths.keystore_path()),
             auto_reconnect=self.settings.auto_reconnect,
             request_2m_phy=self.settings.prefer_2m_phy,
             interval_ladder=(((7.5, 7.5), (7.5, 15.0), (15.0, 15.0))
@@ -48,6 +51,11 @@ class BumbleBleBackend(Backend):
         self._link.on_subscription_changed = self._sub_changed
         self._link.tx.install(self._p.device)
         self.link = self._link
+        self.trace = ProtocolTrace()
+        try:
+            self.trace.attach(self._p.device, self._p.service)
+        except Exception:
+            pass
         self.set_stage("controller", "ok", f"{status.manufacturer} {status.address}")
         self.set_stage("encrypted", "pending", "pairing required")
         return status
@@ -87,3 +95,28 @@ class BumbleBleBackend(Backend):
             return None
         rid, payload = report_parts(report)
         return self._link.submit(Report(rid, payload))
+
+    def trace_summary(self):
+        return self.trace.summary() if getattr(self, 'trace', None) else {}
+
+
+class BumbleBleMouseBackend(BumbleBleBackend):
+    """Minimal mouse-only HOGP peripheral for the iPadOS acceptance probe."""
+    mouse_only = True
+    info = BackendInfo(
+        key='bumble_ble_mouse', label='Bumble BLE - mouse-only probe', protocol='BLE HOGP',
+        driver='WinUSB', support='experimental',
+        reason='Minimal single-mouse diagnostic peripheral (16-bit relative, report ID 1). '
+               'Use Test mouse to send one known-valid movement; bypasses capture.',
+        needs_driver='WinUSB')
+
+    async def test_mouse_move(self):
+        from nthbridge.bt import hid_descriptors as hid
+        ok = self.transmit((0x01, hid.mouse_report(0, 30, 0, 0))) is not None
+        return ok, ('Moved right 30 (mouse-only ID 1)' if ok else 'No active link')
+
+    async def test_mouse_click(self):
+        from nthbridge.bt import hid_descriptors as hid
+        ok1 = self.transmit((0x01, hid.mouse_report(1, 0, 0, 0))) is not None
+        ok2 = self.transmit((0x01, hid.mouse_report(0, 0, 0, 0))) is not None
+        return (ok1 and ok2), ('Left click sent' if ok1 and ok2 else 'No active link')

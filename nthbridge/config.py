@@ -30,6 +30,7 @@ class Settings:
     static_address: str = ""
     connection_method: str = "bumble_ble"
     last_successful_backend: str = ""
+    irk: str = ""
 
     # Input
     mouse_sensitivity: float = 1.0

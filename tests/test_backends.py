@@ -88,14 +88,12 @@ async def test_bumble_ble_backend_open_and_tests(monkeypatch, tmp_path):
 
 
 def test_winrt_mouse_conversion():
-    canonical = bytes([0x01, (-5) & 0xFF, 10 & 0xFF, (-1) & 0xFF])
+    canonical = hid.mouse_report(0x01, -5, 10, -1)
     out = winrt.canonical_mouse_to_winrt(canonical)
+    assert out == canonical
     assert len(out) == 7
-    assert out[0] == 0x01
     assert int.from_bytes(out[1:3], "little", signed=True) == -5
     assert int.from_bytes(out[3:5], "little", signed=True) == 10
-    assert int.from_bytes(out[5:6], "little", signed=True) == -1
-    assert out[6] == 0
 
 
 def test_winrt_report_map_has_both_reports():

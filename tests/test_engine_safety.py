@@ -243,9 +243,9 @@ class TestForwardingPath:
             )
 
         run(scenario())
-        assert [pdu[-4:] for pdu in connection.pdus] == [
-            bytes([hid.MOUSE_BUTTON_LEFT, 0, 0, 0]),
-            bytes(hid.MOUSE_REPORT_SIZE),
+        assert [pdu[-hid.MOUSE_REPORT_SIZE:] for pdu in connection.pdus] == [
+            hid.mouse_report(hid.MOUSE_BUTTON_LEFT, 0, 0, 0),
+            hid.mouse_report(0, 0, 0, 0),
         ]
 
     def test_nothing_is_forwarded_when_the_link_is_not_ready(self):
