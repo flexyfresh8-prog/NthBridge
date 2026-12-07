@@ -141,8 +141,8 @@ def load_library(path: str | None = None) -> ctypes.CDLL:
     resolved = path or find_library()
     if resolved is None:
         raise NativeUnavailable(
-            "nthbridge_input.dll was not found; run tools/build_native.py "
-            "or START.bat, or keep the pure-Python fallback capture"
+            "nthbridge_input.dll was not found; run \"START.bat build\" to "
+            "compile it, or keep the pure-Python fallback capture"
         )
     try:
         # ``winmode=0`` keeps the DLL's own directory search rules, which is

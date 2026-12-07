@@ -53,7 +53,7 @@ for an explicit *Start forwarding* click: input capture never starts by itself.
 
 ### What START.bat does
 
-Seven stages, in order, each one printing what it found:
+In order, each stage printing what it found:
 
 | Stage | Work |
 | --- | --- |
@@ -61,14 +61,21 @@ Seven stages, in order, each one printing what it found:
 | 2 | Find a 64-bit Python 3.10–3.13; if none, install 3.12 via `winget`, else the official installer |
 | 3 | Create `.venv`, rebuilding it automatically if it is broken or stale |
 | 4 | Install the pinned packages, retry once without the cache, then verify them with `tools/check_deps.py` |
-| 5 | Build the native module; if no compiler exists, offer to install the C++ build tools |
+| 5 | Report whether a compiled capture module exists; compiles nothing |
 | 6 | Validate the report descriptor, then probe the controller over HCI |
-| 7 | Launch the app |
+| 7 | Run `main.py` |
 
-Run `START.bat setup` to do stages 1–6 and stop without opening the window, for
-example after installing a compiler. Prompts time out on their own, so the
-script also works unattended. The driver is never installed, replaced or
-removed: stage 6 only opens the WinUSB handle that is already bound.
+Nothing is ever packaged into an executable. `START.bat` runs `main.py` from
+`.venv` directly, every time, so there is no build step to wait for and no stale
+binary to explain behaviour.
+
+`START.bat setup` prepares everything and stops without opening the window.
+`START.bat build` compiles the optional native capture DLL, offering the C++
+build tools if no compiler is installed; that is the only path that compiles
+anything, and it is never required — the app runs on the ctypes backend without
+it. Prompts time out on their own, so both also work unattended. The driver is
+never installed, replaced or removed: stage 6 only opens the WinUSB handle that
+is already bound.
 
 ### Manual start
 

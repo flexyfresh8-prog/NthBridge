@@ -20,7 +20,13 @@ set "HAVE_PY3="
 set "PYLAUNCH="
 set "PYPATH="
 
+rem -- "setup" stops before launch; "build" only compiles the capture DLL.
+set "BUILD_ONLY="
 if /i "%~1"=="setup" set "NO_LAUNCH=1"
+if /i "%~1"=="build" (
+    set "BUILD_ONLY=1"
+    set "NO_LAUNCH=1"
+)
 
 echo.
 echo   NthBridge - laptop as a native Bluetooth keyboard and mouse for iPad
@@ -66,10 +72,15 @@ call :stage_deps
 if defined FAILED goto :halt
 
 rem ===========================================================================
-rem  STAGE 5 - native input module
+rem  STAGE 5 - capture module status. Nothing is compiled unless "build" was
+rem  asked for: this script runs the app, it does not package anything.
 rem ===========================================================================
 call :stage_native
 if defined FAILED goto :halt
+if defined BUILD_ONLY (
+    call :stage_native_build
+    if defined FAILED goto :halt
+)
 
 rem ===========================================================================
 rem  STAGE 6 - HID descriptor and Bluetooth controller
@@ -80,7 +91,7 @@ if defined FAILED goto :halt
 if defined NO_LAUNCH goto :ready
 
 rem ===========================================================================
-rem  STAGE 7 - launch
+rem  RUN - launch the app every time, from .venv, no packaging step
 rem ===========================================================================
 call :stage_launch
 if defined FAILED goto :halt
@@ -91,7 +102,7 @@ rem ---------------------------------------------------------------------------
 rem  Preflight: operating system, architecture, and what is available to use.
 rem ---------------------------------------------------------------------------
 :preflight
-echo [1/7] Checking this machine ...
+echo [1/6] Checking this machine ...
 set "STAGE=preflight"
 
 set "WINVER=unknown"
@@ -204,7 +215,7 @@ rem  Locate a usable interpreter: 64-bit, Python 3.10 through 3.13, because the
 rem  pinned wheels are published for those versions.
 rem ---------------------------------------------------------------------------
 :stage_python
-echo [2/7] Looking for Python 3.10 - 3.13 ...
+echo [2/6] Looking for Python 3.10 - 3.13 ...
 set "STAGE=python"
 
 if defined PYLAUNCH (
@@ -341,7 +352,7 @@ rem  Isolated environment. Rebuilt automatically when it is missing, broken or
 rem  built from the wrong Python, so a half-finished run is never fatal.
 rem ---------------------------------------------------------------------------
 :stage_venv
-echo [3/7] Preparing the isolated environment ...
+echo [3/6] Preparing the isolated environment ...
 set "STAGE=venv"
 
 if exist "%PYEXE%" (
@@ -388,7 +399,7 @@ rem  Pinned dependencies. Installed only when the installed set differs, then
 rem  verified by the app's own check rather than trusting pip's exit code.
 rem ---------------------------------------------------------------------------
 :stage_deps
-echo [4/7] Checking dependencies ...
+echo [4/6] Checking dependencies ...
 set "STAGE=deps"
 
 "%PYEXE%" -m pip --version >nul 2>nul
@@ -436,30 +447,46 @@ goto :eof
 
 
 rem ---------------------------------------------------------------------------
-rem  Native capture module. A missing compiler is recoverable: the app falls
-rem  back to ctypes Raw Input and says so, so it is never fatal here.
+rem  Capture module status. This never compiles anything: the script's job is to
+rem  run main.py, not to produce binaries. If a capture DLL was built earlier it
+rem  is used; otherwise the app loads the ctypes backend and says so.
 rem ---------------------------------------------------------------------------
 :stage_native
-echo [5/7] Building the native input module ...
-set "STAGE=native"
+echo [5/6] Checking the capture module ...
+set "STAGE=capture"
 
-"%PYEXE%" tools\build_native.py >> "%LOGFILE%" 2>&1
-set "BUILD_RC=!ERRORLEVEL!"
+"%PYEXE%" tools\build_native.py --check >nul 2>nul
+if errorlevel 1 (
+    echo        No compiled capture module, using the ctypes backend
+    echo        This is a normal run. To add the native one later:
+    echo          START.bat build
+) else (
+    echo        Compiled capture module found, it will be loaded
+)
+echo.
+goto :eof
 
-if "!BUILD_RC!"=="0" (
+
+rem ---------------------------------------------------------------------------
+rem  Optional: compile the capture DLL. Only reached from "START.bat build".
+rem  A missing compiler is not fatal, the ctypes backend covers it.
+rem ---------------------------------------------------------------------------
+:stage_native_build
+set "STAGE=native_build"
+echo        Compiling the native capture module ...
+
+"%PYEXE%" tools\build_native.py --force >> "%LOGFILE%" 2>&1
+if not errorlevel 1 (
     echo        Native module ready
     echo.
     goto :eof
 )
 
-echo        No usable C++ compiler, so the module was not built.
-echo        NthBridge will run with the ctypes Raw Input fallback and will say
-echo        so in the interface. Input still works either way.
-echo.
+echo        No usable C++ compiler was found.
 if not defined HAVE_WINGET goto :native_hint
-echo        Installing the C++ build tools is a one-time download of roughly
-echo        3 GB and needs administrator approval.
-choice /C YN /N /T 25 /D N /M "        Install C++ build tools now? [y/N] "
+echo        Microsoft.VisualStudio.2022.BuildTools is roughly 3 GB and needs
+echo        administrator approval.
+choice /C YN /N /T 30 /D N /M "        Install the C++ build tools now? [y/N] "
 if errorlevel 2 goto :native_hint
 echo        Installing Microsoft.VisualStudio.2022.BuildTools ...
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity --override "--quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended" >> "%LOGFILE%" 2>&1
@@ -468,13 +495,16 @@ echo        Rebuilding ...
 if errorlevel 1 (
     echo        [warn] The build still failed. Details: %LOGFILE%
     echo               Open a new terminal once the install finishes and run
-    echo               START.bat again: a fresh shell is needed to pick up the
-    echo               compiler environment.
-    goto :native_hint
+    echo               START.bat build again: a fresh shell is needed to pick
+    echo               up the compiler environment.
+) else (
+    echo        Native module ready
+    goto :eof
 )
-echo        Native module ready
 
+rem -- Reached only when the explicit build did not produce a module.
 :native_hint
+set "FAILED=1"
 echo.
 goto :eof
 
@@ -484,7 +514,7 @@ rem  HID descriptor sanity plus the real controller handshake. This never
 rem  touches the driver: WinUSB is already bound on this machine.
 rem ---------------------------------------------------------------------------
 :stage_link
-echo [6/7] Checking the HID descriptor and Bluetooth controller ...
+echo [6/6] Checking the HID descriptor and Bluetooth controller ...
 set "STAGE=link"
 
 "%PYEXE%" tools\validate_hid.py >> "%LOGFILE%" 2>&1
@@ -530,7 +560,7 @@ rem  Launch. The engine runs on its own thread and the window appears first, so
 rem  connecting never looks like a hang.
 rem ---------------------------------------------------------------------------
 :stage_launch
-echo [7/7] Starting NthBridge ...
+echo Starting NthBridge ...
 set "STAGE=launch"
 
 "%PYEXE%" -c "import PySide6, bumble, psutil" >nul 2>nul
@@ -560,7 +590,7 @@ goto :eof
 
 :ready
 echo.
-echo   Setup finished. Nothing was launched because "setup" was requested.
+echo   Finished. Nothing was launched.
 echo   Run START.bat without arguments to start NthBridge.
 echo.
 goto :eof

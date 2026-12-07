@@ -241,10 +241,16 @@ scheduling, not from the algorithm.
 
 ## 10. The bootstrap script
 
-`START.bat` is the only entry point users are expected to run. It is seven
-stages, each a `call :stage_*` subroutine, and any failure jumps to `:halt` with
-the failing stage named plus `%TEMP%\nthbridge-start.log`, which receives every
-pip, compiler and installer output.
+`START.bat` is the only entry point users are expected to run. It is a series of
+`call :stage_*` subroutines, and any failure jumps to `:halt` with the failing
+stage named plus `%TEMP%\nthbridge-start.log`, which receives every pip,
+compiler and installer output.
+
+It runs `main.py` from `.venv` and never builds an executable. Stage 5 only asks
+`tools/build_native.py --check` whether a capture DLL is already current; it
+compiles nothing. Compilation lives behind `START.bat build`, which is the only
+path that can prompt for the C++ build tools, and is never required: without the
+DLL the app loads the ctypes backend. Do not add a packaging step here.
 
 1. Preflight: `ver`, `PROCESSOR_ARCHITECTURE`, a write test in the project
    folder, free space via `Get-Item .PSDrive.Free`, and availability of `curl`,
@@ -261,15 +267,14 @@ pip, compiler and installer output.
 4. Dependencies: `ensurepip` if pip is missing, install only when
    `tools/check_deps.py` disagrees, one retry with `--no-cache-dir`, then
    re-verify rather than trusting pip's exit code.
-5. Native module: `tools/build_native.py`; on failure offers to install
-   `Microsoft.VisualStudio.2022.BuildTools` with the VCTools workload (25 s
-   prompt, defaults to no) and rebuild with `--force`.
+5. Capture module: `tools/build_native.py --check` only, reported as built or
+   not. Nothing is compiled on this path.
 6. `tools/validate_hid.py`, then `tools/hci_probe.py`; a failed probe offers to
    open the interface anyway (45 s prompt, defaults to yes).
 7. Import smoke test, then `python main.py %*`.
 
 Two deliberate choices for whoever edits it: prompts use
 `choice /T <n> /D <default>` so the script also runs unattended, and nothing in
-it ever installs, replaces or uninstalls a driver. `START.bat setup` runs
-stages 1-6 and stops. The file is ASCII-only with CRLF endings, because `cmd`
-mangles UTF-8 and LF-only files.
+it ever installs, replaces or uninstalls a driver. `START.bat setup` prepares
+and stops; `START.bat build` compiles the optional DLL and stops. The file is
+ASCII-only with CRLF endings, because `cmd` mangles UTF-8 and LF-only files.
