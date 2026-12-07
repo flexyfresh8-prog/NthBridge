@@ -2,8 +2,8 @@ import QtQuick
 import NthBridge
 
 /*
-  Ambient background: a vertical ramp from oxblood to black, two drifting
-  glows and a soft top light.
+  Ambient background: a grayscale ramp, drifting white glows and a soft top
+  light.
 
   Two rules keep this affordable. Nothing here uses a shader effect or a
   layer -- blur is expensive on a window that is repainting live numbers at
@@ -39,7 +39,7 @@ Item {
         }
     }
 
-    // -- warm glow, upper left --------------------------------------------
+    // -- white glow, upper left -------------------------------------------
     // Painted once on a Canvas with a real radial gradient and then animated
     // as a transform. Qt Quick 6 has no RadialGradient item (it lives in the
     // Qt5 compatibility module, which is not a dependency here), and a Canvas
@@ -86,7 +86,7 @@ Item {
         }
     }
 
-    // -- cool glow, lower right -------------------------------------------
+    // -- white glow, lower right ------------------------------------------
     Item {
         width: Math.max(root.width, 320) * 0.85
         height: width
@@ -106,7 +106,7 @@ Item {
                 var c = Theme.accentDeep
                 var grad = ctx.createRadialGradient(width / 2, height / 2, 0,
                                                     width / 2, height / 2, width / 2)
-                grad.addColorStop(0.0, Qt.rgba(0.62, 0.06, 0.14, 0.30))
+                grad.addColorStop(0.0, Qt.rgba(1.0, 1.0, 1.0, 0.16))
                 grad.addColorStop(0.5, Qt.rgba(c.r, c.g, c.b, 0.5))
                 grad.addColorStop(1.0, Qt.rgba(c.r, c.g, c.b, 0.0))
                 ctx.fillStyle = grad

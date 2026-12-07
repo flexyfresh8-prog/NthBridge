@@ -4,11 +4,9 @@ import QtQuick
 /*
   Single source of truth for colour, spacing, type and motion.
 
-  The palette runs warm: a crimson accent over a background that fades from
-  deep oxblood at the top of the window to near-black at the bottom. Surfaces
-  climb by ~4 levels of luminance so depth reads without borders, and borders
-  are reserved for interactive elements. Numbers use a mono family so live
-  values do not jitter as digits change.
+  The interface uses a strict black, white and grey palette. State changes
+  use luminance, labels and motion instead of color. Numbers use a mono family
+  so live values do not jitter as digits change.
 
   Every colour here is a solid value or an rgba() of one, never a shader
   effect: the interface paints on the Qt thread while forwarding runs
@@ -18,42 +16,39 @@ QtObject {
     id: theme
 
     // -- background ramp ---------------------------------------------------
-    // The window gradient is defined once here and reused by Backdrop so the
-    // window chrome, the page background and the overlay never drift apart.
-    readonly property color bgTop: "#3A0A16"
-    readonly property color bgMid: "#170A0E"
-    readonly property color bgBottom: "#050405"
-    readonly property color bg: "#0A0607"
+    readonly property color bgTop: "#050505"
+    readonly property color bgMid: "#0A0A0A"
+    readonly property color bgBottom: "#111111"
+    readonly property color bg: "#070707"
 
-    // Warm glows layered over the ramp by Backdrop.
-    readonly property color glowWarm: Qt.rgba(1.0, 0.18, 0.24, 0.20)
-    readonly property color glowCool: Qt.rgba(0.62, 0.06, 0.14, 0.22)
+    readonly property color glowWarm: Qt.rgba(1.0, 1.0, 1.0, 0.14)
+    readonly property color glowCool: Qt.rgba(1.0, 1.0, 1.0, 0.10)
 
     // -- surfaces ---------------------------------------------------------
-    readonly property color surface: "#130C0F"
-    readonly property color card: "#191013"
-    readonly property color cardTop: "#241419"
-    readonly property color raised: "#2A181D"
-    readonly property color sunken: "#0C0709"
+    readonly property color surface: "#101010"
+    readonly property color card: "#151515"
+    readonly property color cardTop: "#1C1C1C"
+    readonly property color raised: "#252525"
+    readonly property color sunken: "#080808"
 
-    readonly property color stroke: "#2B1B20"
-    readonly property color strokeBright: "#412830"
+    readonly property color stroke: "#303030"
+    readonly property color strokeBright: "#646464"
 
     // -- text -------------------------------------------------------------
-    readonly property color text: "#F3EBEC"
-    readonly property color textMuted: "#BFAEB1"
-    readonly property color textFaint: "#9C8A8B"
+    readonly property color text: "#F5F5F5"
+    readonly property color textMuted: "#BEBEBE"
+    readonly property color textFaint: "#858585"
 
     // -- accent & signal --------------------------------------------------
-    readonly property color accent: "#FF2D55"
-    readonly property color accentBright: "#FF6B84"
-    readonly property color accentDim: "#9E1229"
-    readonly property color accentDeep: "#3B0710"
-    readonly property color accentGlow: Qt.rgba(1.0, 0.176, 0.333, 0.20)
-    readonly property color good: "#37D6A0"
-    readonly property color goodDim: "#175C46"
-    readonly property color warn: "#FFB648"
-    readonly property color bad: "#FF6B4A"
+    readonly property color accent: "#F5F5F5"
+    readonly property color accentBright: "#FFFFFF"
+    readonly property color accentDim: "#A5A5A5"
+    readonly property color accentDeep: "#151515"
+    readonly property color accentGlow: Qt.rgba(1.0, 1.0, 1.0, 0.16)
+    readonly property color good: "#FFFFFF"
+    readonly property color goodDim: "#777777"
+    readonly property color warn: "#BEBEBE"
+    readonly property color bad: "#8A8A8A"
 
     // -- geometry ---------------------------------------------------------
     readonly property int radiusS: 8
@@ -89,7 +84,7 @@ QtObject {
     readonly property int durFast: 110
     readonly property int durBase: 220
     readonly property int durSlow: 460
-    readonly property int durAmbient: 16000
+    readonly property int durAmbient: 7600
 
     // -- helpers ----------------------------------------------------------
 

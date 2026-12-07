@@ -21,9 +21,9 @@ Item {
     readonly property var hci: snap.hci || ({})
 
     function fmt(value, digits, suffix) {
-        if (value === null || value === undefined)
-            return "—"
-        return Number(value).toFixed(digits) + (suffix || "")
+        if (typeof value !== "number" || !isFinite(value))
+            return "N/A"
+        return value.toFixed(digits) + (suffix || "")
     }
 
     ScrollView {
@@ -36,15 +36,18 @@ Item {
         // scrollbar would let cards be pushed off-screen instead of wrapping.
         contentWidth: availableWidth
 
-        RowLayout {
-            width: Math.max(scroller.availableWidth, 560)
-            spacing: Theme.space4
+        GridLayout {
+            width: scroller.availableWidth
+            columns: scroller.availableWidth < 900 ? 1 : 2
+            columnSpacing: Theme.space4
+            rowSpacing: Theme.space4
 
             // ---- left column: link + input ----
             ColumnLayout {
+                Layout.fillWidth: true
                 Layout.preferredWidth: root.minimal ? 290 : Math.min(400, scroller.availableWidth * 0.36)
                 Layout.minimumWidth: 260
-                Layout.maximumWidth: 420
+                Layout.maximumWidth: Math.max(420, scroller.availableWidth)
                 // Top-aligned: cards must not drift to the middle of the column
                 // when the other column is taller.
                 Layout.alignment: Qt.AlignTop
@@ -136,7 +139,7 @@ Item {
                         iconKind: "mouse"
                         label: "Mouse"
                         active: root.snap.mouseActive === true
-                        detail: (root.snap.reportRate || 0).toFixed(0) + " reports/s"
+                        detail: root.fmt(root.snap.reportRate, 0) + " reports/s"
                     }
 
                     Rectangle {
@@ -177,14 +180,14 @@ Item {
                         StatTile {
                             Layout.fillWidth: true
                             label: "CPU"
-                            value: root.snap.cpu === null || root.snap.cpu === undefined ? "—" : Number(root.snap.cpu).toFixed(1)
-                            unit: "%"
+                            value: root.fmt(root.snap.cpu, 1)
+                            unit: typeof root.snap.cpu === "number" && isFinite(root.snap.cpu) ? "%" : ""
                         }
                         StatTile {
                             Layout.fillWidth: true
                             label: "Memory"
-                            value: root.snap.rss === null || root.snap.rss === undefined ? "—" : Number(root.snap.rss).toFixed(0)
-                            unit: "MB"
+                            value: root.fmt(root.snap.rss, 0)
+                            unit: typeof root.snap.rss === "number" && isFinite(root.snap.rss) ? "MB" : ""
                         }
                         StatTile {
                             Layout.fillWidth: true
@@ -305,7 +308,7 @@ Item {
                         StatTile {
                             Layout.fillWidth: true
                             label: "Interval"
-                            value: root.link.intervalMs !== null && root.link.intervalMs !== undefined ? Number(root.link.intervalMs).toFixed(1) : "—"
+                            value: root.fmt(root.link.intervalMs, 1)
                             unit: "ms"
                         }
                         StatTile {
@@ -325,7 +328,7 @@ Item {
                         StatTile {
                             Layout.fillWidth: true
                             label: "Report rate"
-                            value: (root.snap.reportRate || 0).toFixed(0)
+                            value: root.fmt(root.snap.reportRate, 0)
                             unit: "/s"
                         }
                         StatTile {

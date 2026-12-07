@@ -261,8 +261,24 @@ class BridgeEngine:
         from nthbridge.input.capture import create_capture
 
         try:
-            capture = create_capture(self.settings.capture_mode, self._on_events)
-            capture.start()
+            hotkey_modifiers = sum(
+                bit
+                for name, bit in (
+                    ("ctrl", 0x01),
+                    ("alt", 0x02),
+                    ("shift", 0x04),
+                    ("win", 0x08),
+                )
+                if name in self.hotkey.modifiers
+            )
+            selection = create_capture(
+                "auto",
+                hotkey_vk=self.hotkey.vk,
+                hotkey_modifiers=hotkey_modifiers,
+                exclusive=self.settings.capture_mode == "exclusive",
+            )
+            capture = selection.capture
+            capture.start(self._on_event)
         except Exception as error:  # noqa: BLE001 - report to the UI verbatim
             logger.exception("capture failed to start")
             self._last_error = str(error)
@@ -271,6 +287,7 @@ class BridgeEngine:
             return False, str(error)
 
         self._capture = capture
+        logger.info("Input capture started: %s (%s)", capture.name, selection.reason)
         self._last_heartbeat_ns = time.perf_counter_ns()
         self.pipeline.reset()
         self._set_status("forwarding", "Forwarding input")
@@ -313,10 +330,10 @@ class BridgeEngine:
 
     # -- input path --------------------------------------------------------
 
-    def _on_events(self, events: list[InputEvent]) -> None:
-        """Called on the capture thread for every drained batch."""
+    def _on_event(self, event: InputEvent) -> None:
+        """Queue one event from the capture thread for the engine loop."""
         with self._inbox_lock:
-            self._inbox.append(events)
+            self._inbox.append([event])
             if self._scheduled:
                 return
             self._scheduled = True
@@ -337,6 +354,8 @@ class BridgeEngine:
         first_ts = batches[0][0].timestamp_ns if batches[0] else entered
         panic = False
         latest_ts = first_ts
+        link = self.link
+        pending_reports = []
 
         for batch in batches:
             for event in batch:
@@ -357,6 +376,13 @@ class BridgeEngine:
                         self.pipeline.consumer(mapped.usage, down)
                     else:
                         self.pipeline.key(mapped.usage, mapped.modifiers, down)
+                    # Preserve every key transition before a later release in
+                    # this drain can overwrite it. Reports are still submitted
+                    # together below, after panic-hotkey detection is complete.
+                    if link is not None and link.ready:
+                        pending_reports.extend(
+                            self.pipeline.take_reports(event.timestamp_ns)
+                        )
                     self._last_key = mapped.label
                     self._keyboard_activity_until = time.monotonic() + 0.25
                 elif kind == EventKind.MOUSE_MOVE:
@@ -367,9 +393,17 @@ class BridgeEngine:
                     if bit:
                         self.pipeline.mouse_button(bit, event.value1 != 0)
                         self._mouse_activity_until = time.monotonic() + 0.25
+                        if link is not None and link.ready:
+                            pending_reports.extend(
+                                self.pipeline.take_reports(event.timestamp_ns)
+                            )
                 elif kind == EventKind.MOUSE_WHEEL:
                     self.pipeline.wheel(event.value1)
                     self._mouse_activity_until = time.monotonic() + 0.25
+                    if link is not None and link.ready:
+                        pending_reports.extend(
+                            self.pipeline.take_reports(event.timestamp_ns)
+                        )
                 elif kind == EventKind.CAPTURE_STATE:
                     self._handle_capture_state(event)
                 elif kind == EventKind.HEARTBEAT:
@@ -382,21 +416,25 @@ class BridgeEngine:
             self.processing_hist.record(time.perf_counter_ns() - entered)
             return
 
-        if self.link is None or not self.link.ready:
+        if link is None or not link.ready:
             return
 
-        reports = self.pipeline.take_reports(entered)
+        # Mouse motion remains coalesced across the input drain. Key/button
+        # snapshots above retain their ordered press/release transitions.
+        pending_reports.extend(self.pipeline.take_reports(entered))
         last_submit = entered
-        for report in reports:
-            submitted = self.link.submit(report)
+        submitted_any = False
+        for report in pending_reports:
+            submitted = link.submit(report)
             if submitted is not None:
                 last_submit = submitted
+                submitted_any = True
                 self.report_rate.record(1, submitted)
 
         finished = time.perf_counter_ns()
         self.capture_to_consume_hist.record(entered - first_ts)
         self.processing_hist.record(finished - entered)
-        if reports:
+        if submitted_any:
             self.hci_submit_hist.record(last_submit - first_ts)
             self._history_samples.append(last_submit - first_ts)
             self._dirty = True

@@ -32,6 +32,7 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 LRESULT = wintypes.LPARAM
+UINT_PTR = ctypes.c_size_t
 WNDPROC = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
 WM_INPUT = 0x00FF
@@ -171,9 +172,9 @@ user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
 user32.DispatchMessageW.restype = LRESULT
 user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 user32.PostQuitMessage.argtypes = [ctypes.c_int]
-user32.SetTimer.argtypes = [wintypes.HWND, wintypes.UINT_PTR, wintypes.UINT, wintypes.LPVOID]
-user32.SetTimer.restype = wintypes.UINT_PTR
-user32.KillTimer.argtypes = [wintypes.HWND, wintypes.UINT_PTR]
+user32.SetTimer.argtypes = [wintypes.HWND, UINT_PTR, wintypes.UINT, wintypes.LPVOID]
+user32.SetTimer.restype = UINT_PTR
+user32.KillTimer.argtypes = [wintypes.HWND, UINT_PTR]
 user32.UnregisterClassW.argtypes = [wintypes.LPCWSTR, wintypes.HINSTANCE]
 user32.GetKeyState.argtypes = [ctypes.c_int]
 user32.GetKeyState.restype = ctypes.c_short

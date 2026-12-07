@@ -21,6 +21,10 @@ from bumble.transport import open_transport
 
 from nthbridge.bt import hid_descriptors as hid
 from nthbridge.bt.hogp import HidService
+from nthbridge.bt.intel_ax201 import (
+    install_ax201_bulk_event_demux,
+    install_ax201_driver_factory,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +130,7 @@ class HciPeripheral:
             self._stack = contextlib.AsyncExitStack()
             transport = await open_transport(self.settings.transport)
             hci_source, hci_sink = await self._stack.enter_async_context(transport)
+            bulk_event_demux = install_ax201_bulk_event_demux(hci_source)
         except Exception as error:  # noqa: BLE001 - surfaced to the UI verbatim
             # This branch really is the transport: the radio was not opened at
             # all, so the driver/binding advice below is the right advice.
@@ -153,6 +158,7 @@ class HciPeripheral:
         # exist in the installed release - never a driver problem.
         try:
             self.device = device.Device.from_config_with_hci(config, hci_source, hci_sink)
+            install_ax201_driver_factory(self.device.host, bulk_event_demux)
             await self.device.power_on()
             self._install_keystore()
             self._read_controller_status()

@@ -18,4 +18,5 @@ Sidebar 1.0 Sidebar.qml
 Dashboard 1.0 Dashboard.qml
 SettingsPage 1.0 SettingsPage.qml
 DiagnosticsPage 1.0 DiagnosticsPage.qml
+LoadingScreen 1.0 LoadingScreen.qml
 Main 1.0 Main.qml

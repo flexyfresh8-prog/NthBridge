@@ -24,11 +24,11 @@ Item {
             GradientStop {
                 position: 0.0
                 color: root.checked ? Theme.mix(Theme.accent, Theme.accentDeep, 0.35)
-                                    : "#221620"
+                                    : "#222222"
             }
             GradientStop {
                 position: 1.0
-                color: root.checked ? Theme.accentBright : "#1A121A"
+                color: root.checked ? Theme.accentBright : "#111111"
             }
         }
 

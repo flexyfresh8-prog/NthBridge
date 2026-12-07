@@ -79,6 +79,7 @@ Item {
                 delegate: Item {
                     width: parent.width
                     height: root.itemHeight()
+                    y: index * root.itemHeight()
 
                     readonly property bool selected: root.current === modelData.key
 

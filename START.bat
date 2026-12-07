@@ -11,6 +11,7 @@ set "LOGFILE=%TEMP%\nthbridge-start.log"
 set "NO_LAUNCH="
 set "FAILED="
 set "STAGE=startup"
+set "HCI_VERBOSE="
 set "PYBASE="
 set "HAVE_CURL="
 set "HAVE_PS="
@@ -22,6 +23,7 @@ set "PYPATH="
 
 rem -- "setup" stops before launch; "build" only compiles the capture DLL.
 set "BUILD_ONLY="
+for %%A in (%*) do if /i "%%~A"=="--verbose" set "HCI_VERBOSE=--verbose"
 if /i "%~1"=="setup" set "NO_LAUNCH=1"
 if /i "%~1"=="build" (
     set "BUILD_ONLY=1"
@@ -527,7 +529,28 @@ if errorlevel 1 (
 )
 echo        HID descriptor is valid
 
-"%PYEXE%" tools\hci_probe.py --transport %TRANSPORT%
+"%PYEXE%" tools\hci_probe.py --transport %TRANSPORT% %HCI_VERBOSE%
+rem Exit code 5 means WinUSB opened, but controller initialization did not
+rem complete. Keep this separate from a driver-binding failure: do not
+rem reinstall or replace WinUSB.
+if errorlevel 5 (
+    echo.
+    echo        [error] Controller initialization failed after WinUSB opened.
+    echo                The probe message above identifies the failed command
+    echo                or state. Do not reinstall or replace the driver.
+    echo                If the error says the AX201 firmware file is missing,
+    echo                download it to user data with:
+    echo                 "%PYEXE%" -m bumble.tools.intel_fw_download --single ibt-19-0-4
+    echo                Then run START.bat again. No administrator rights or
+    echo                driver changes are needed. Run START.bat --verbose to
+    echo                include the summarized HCI command trace next time.
+    choice /C YN /N /T 45 /D Y /M "        Open NthBridge anyway? [Y/N] "
+    if errorlevel 2 (
+        set "FAILED=1"
+        goto :eof
+    )
+    goto :stage_link_continue
+)
 rem Exit code 4 means the radio answered but the installed Bumble does
 rem not provide the API NthBridge calls. That is a Python package
 rem mismatch: no driver, binding or radio change is involved.
@@ -566,6 +589,7 @@ if errorlevel 1 (
         goto :eof
     )
 )
+:stage_link_continue
 echo.
 goto :eof
 

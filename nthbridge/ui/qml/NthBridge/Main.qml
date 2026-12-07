@@ -15,10 +15,10 @@ Window {
 
     property var bridge
 
-    width: 1200
-    height: 800
-    minimumWidth: 480
-    minimumHeight: 300
+    width: 800
+    height: 600
+    minimumWidth: 720
+    minimumHeight: 540
     visible: true
     color: "transparent"
     title: "NthBridge"
@@ -50,6 +50,16 @@ Window {
         case "error": return "Error"
         default: return "Idle"
         }
+    }
+
+    function metricAvailable(value) {
+        return typeof value === "number" && isFinite(value)
+    }
+
+    function formatMetric(value, decimals) {
+        if (!metricAvailable(value))
+            return "N/A"
+        return value.toFixed(decimals)
     }
 
     Component.onCompleted: {
@@ -87,7 +97,7 @@ Window {
         // gradient inside the radius, so the corners stay round in a frameless
         // window instead of being squared off by a child.
         gradient: Gradient {
-            GradientStop { position: 0.0; color: window.connected ? "#2A0910" : Theme.bgTop }
+            GradientStop { position: 0.0; color: Theme.bgTop }
             GradientStop { position: 0.45; color: Theme.bgMid }
             GradientStop { position: 1.0; color: Theme.bgBottom }
         }
@@ -204,10 +214,11 @@ Window {
                     Text {
                         visible: window.mode === "overlay"
                         text: window.forwarding
-                              ? (window.snap.processing && window.snap.processing.median !== null
-                                 ? (window.snap.processing.median).toFixed(2) + " ms · "
-                                   + (window.snap.reportRate || 0).toFixed(0) + " Hz"
-                                 : (window.snap.reportRate || 0).toFixed(0) + " Hz")
+                              ? window.formatMetric(window.snap.processing ? window.snap.processing.median : undefined, 2)
+                                + (window.metricAvailable(window.snap.processing ? window.snap.processing.median : undefined) ? " ms" : "")
+                                + " · "
+                                + window.formatMetric(window.snap.reportRate, 0)
+                                + (window.metricAvailable(window.snap.reportRate) ? " Hz" : "")
                               : "stopped"
                         color: window.forwarding ? Theme.accent : Theme.textFaint
                         font.family: Theme.monoFamily
@@ -272,7 +283,7 @@ Window {
                 visible: window.mode !== "overlay"
 
                 Sidebar {
-                    Layout.preferredWidth: 218
+                    Layout.preferredWidth: 150
                     Layout.fillHeight: true
                     visible: window.mode === "full"
                     current: window.page
@@ -341,23 +352,23 @@ Window {
                         StatTile {
                             Layout.fillWidth: true
                             label: "P95"
-                            value: window.snap.processing && window.snap.processing.p95 !== null ? (window.snap.processing.p95).toFixed(2) : "—"
-                            unit: "ms"
+                            value: window.formatMetric(window.snap.processing ? window.snap.processing.p95 : undefined, 2)
+                            unit: window.metricAvailable(window.snap.processing ? window.snap.processing.p95 : undefined) ? "ms" : ""
                             valueColor: Theme.accent
                             emphasis: true
                         }
                         StatTile {
                             Layout.fillWidth: true
                             label: "Reports"
-                            value: (window.snap.reportRate || 0).toFixed(0)
-                            unit: "Hz"
+                            value: window.formatMetric(window.snap.reportRate, 0)
+                            unit: window.metricAvailable(window.snap.reportRate) ? "Hz" : ""
                             emphasis: true
                         }
                         StatTile {
                             Layout.fillWidth: true
                             label: "Interval"
-                            value: window.snap.link && window.snap.link.intervalMs !== null ? (window.snap.link.intervalMs).toFixed(1) : "—"
-                            unit: "ms"
+                            value: window.formatMetric(window.snap.link ? window.snap.link.intervalMs : undefined, 1)
+                            unit: window.metricAvailable(window.snap.link ? window.snap.link.intervalMs : undefined) ? "ms" : ""
                             emphasis: true
                         }
                     }
@@ -384,6 +395,19 @@ Window {
                 onPressed: window.startSystemResize(modelData.e)
             }
         }
+    }
+
+    LoadingScreen {
+        anchors.fill: parent
+        z: 90
+        engineState: window.bridge ? window.bridge.engineState : "idle"
+        controllerReady: window.snap.controller
+                         ? window.snap.controller.available === true
+                         : false
+        startupFailed: window.status === "error"
+                       || (window.bridge
+                           ? window.bridge.engineState === "failed"
+                           : false)
     }
 
     Toast {
@@ -413,8 +437,8 @@ Window {
     }
 
     // Remember the windowed size so leaving the overlay restores it.
-    property int _fullWidth: 1200
-    property int _fullHeight: 800
+    property int _fullWidth: 800
+    property int _fullHeight: 600
 
     onModeChanged: {
         if (mode === "overlay") {
@@ -427,15 +451,15 @@ Window {
             width = 380
             height = 150
         } else if (mode === "minimal") {
-            minimumWidth = 480
-            minimumHeight = 520
-            width = Math.max(760, _fullWidth)
-            height = Math.max(620, _fullHeight)
+            minimumWidth = 720
+            minimumHeight = 540
+            width = Math.max(800, _fullWidth)
+            height = Math.max(600, _fullHeight)
         } else {
-            minimumWidth = 480
-            minimumHeight = 300
-            width = Math.max(1080, _fullWidth)
-            height = Math.max(720, _fullHeight)
+            minimumWidth = 720
+            minimumHeight = 540
+            width = Math.max(800, _fullWidth)
+            height = Math.max(600, _fullHeight)
         }
     }
 

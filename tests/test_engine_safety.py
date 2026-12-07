@@ -18,7 +18,8 @@ from nthbridge.bt.hogp import HidService
 from nthbridge.bt.link import HidLink
 from nthbridge.config import Settings
 from nthbridge.engine import BridgeEngine
-from nthbridge.input.capture import ReplayCapture
+from nthbridge.input import capture as capture_module
+from nthbridge.input.capture import CaptureSelection, ReplayCapture
 from nthbridge.input.events import CaptureState, EventKind, InputEvent, key_event as make_key
 from nthbridge.input.pipeline import InputPipeline
 
@@ -65,7 +66,7 @@ async def pump(engine, *events: InputEvent) -> None:
     """Feed events through the real hot path with the loop behaving normally."""
     engine._loop = asyncio.get_running_loop()
     for event in events:
-        engine._on_events([event])
+        engine._on_event(event)
     engine._drain()
     await asyncio.sleep(0)
 
@@ -152,6 +153,56 @@ class TestPanic:
 
 
 class TestForwardingPath:
+    def test_start_uses_capture_selection_and_single_event_callback(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        settings = Settings(
+            capture_mode="exclusive",
+            panic_hotkey="ctrl+alt+shift+x",
+        )
+        engine = BridgeEngine(settings, lambda _snapshot: None)
+        service = HidService()
+        service.bind()
+        engine.link = HidLink(service)
+        engine.link.attach(FakeConnection())
+        engine.link.subscribed = True
+
+        class FakeCapture:
+            name = "test-capture"
+
+            def __init__(self) -> None:
+                self.callback = None
+
+            def start(self, callback) -> None:
+                self.callback = callback
+
+            def stop(self) -> None:
+                pass
+
+        capture = FakeCapture()
+        calls: dict[str, object] = {}
+
+        def fake_create_capture(mode: str, **kwargs) -> CaptureSelection:
+            calls["mode"] = mode
+            calls.update(kwargs)
+            return CaptureSelection(capture, mode, "test backend")
+
+        monkeypatch.setattr(capture_module, "create_capture", fake_create_capture)
+
+        ok, message = run(engine.start_forwarding())
+
+        assert (ok, message) == (True, "Forwarding")
+        assert calls == {
+            "mode": "auto",
+            "hotkey_vk": 0x58,
+            "hotkey_modifiers": 0x07,
+            "exclusive": True,
+        }
+        assert engine._capture is capture
+        event = InputEvent(2, EventKind.HEARTBEAT, 0, 0, 0)
+        capture.callback(event)
+        assert engine._inbox == [[event]]
+
     def test_key_reports_reach_the_link_once_forwarding_is_live(self):
         engine, _, _ = make_engine()
         connection = engine.link.connection
@@ -162,6 +213,40 @@ class TestForwardingPath:
         run(scenario())
         assert connection.pdus
         assert b"\x1a" in connection.pdus[-1]
+
+    def test_key_tap_preserves_press_and_release_in_one_drain(self):
+        engine, _, _ = make_engine()
+        connection = engine.link.connection
+
+        async def scenario():
+            await pump(
+                engine,
+                key_event(0x11, 0x57, True),
+                key_event(0x11, 0x57, False),
+            )
+
+        run(scenario())
+        assert [pdu[-8:] for pdu in connection.pdus] == [
+            hid.keyboard_report(0, [0x1A]),
+            bytes(hid.KEYBOARD_REPORT_SIZE),
+        ]
+
+    def test_mouse_click_preserves_down_and_up_in_one_drain(self):
+        engine, _, _ = make_engine()
+        connection = engine.link.connection
+
+        async def scenario():
+            await pump(
+                engine,
+                InputEvent(1, EventKind.MOUSE_BUTTON, 0, 1, 0),
+                InputEvent(2, EventKind.MOUSE_BUTTON, 0, 0, 0),
+            )
+
+        run(scenario())
+        assert [pdu[-4:] for pdu in connection.pdus] == [
+            bytes([hid.MOUSE_BUTTON_LEFT, 0, 0, 0]),
+            bytes(hid.MOUSE_REPORT_SIZE),
+        ]
 
     def test_nothing_is_forwarded_when_the_link_is_not_ready(self):
         engine, link, _ = make_engine()

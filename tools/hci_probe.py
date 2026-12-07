@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -35,6 +37,10 @@ class ProbeApiError(RuntimeError):
     """
 
 
+class ProbeInitializationError(RuntimeError):
+    """The transport opened, but controller firmware initialization failed."""
+
+
 async def probe(transport_name: str, timeout: float = 10.0) -> dict:
     try:
         from bumble.transport import open_transport
@@ -53,6 +59,11 @@ async def probe(transport_name: str, timeout: float = 10.0) -> dict:
             LeFeature,
         )
         from bumble.device import Device
+        from nthbridge.bt.intel_ax201 import (
+            IntelAX201Error,
+            install_ax201_bulk_event_demux,
+            install_ax201_driver_factory,
+        )
     except ImportError as exc:
         raise ProbeError(
             "Bumble is not installed in this environment. Run START.bat, which "
@@ -75,96 +86,124 @@ async def probe(transport_name: str, timeout: float = 10.0) -> dict:
     # transport pair, not a Device.
     device = None
     try:
-        device = Device.with_hci(
-            "NthBridgeProbe",
-            Address.generate_static_address(),
-            transport.source,
-            transport.sink,
-        )
-        host = device.host
-        await device.power_on()
-    except (AttributeError, TypeError, NameError) as exc:
-        raise ProbeApiError(
-            f"The installed Bumble does not provide the API this probe calls: "
-            f"{type(exc).__name__}: {exc}\n"
-            "  This is a Python package mismatch, not a Bluetooth driver fault.\n"
-            "  The HCI transport itself opened fine. Run START.bat setup to install\n"
-            "  the pinned Bumble version from requirements.txt."
-        ) from exc
-    except Exception as exc:  # noqa: BLE001 - controller refused a command
-        raise ProbeError(
-            f"The controller did not answer over {transport_name}: "
-            f"{type(exc).__name__}: {exc}\n"
-            "  The transport opened, so the driver binding is intact; the radio is\n"
-            "  likely held by another program or in a bad state."
-        ) from exc
-
-    result: dict = {"transport": transport_name, "reachable": True}
-    try:
-
-        info = await asyncio.wait_for(
-            host.send_sync_command(HCI_Read_Local_Version_Information_Command()),
-            timeout,
-        )
-        result["manufacturer"] = getattr(info, "company_identifier", None)
-        result["hci_version"] = int(getattr(info, "hci_version", 0))
-        result["firmware"] = f"{getattr(info, 'hci_subversion', 0):#06x}"
-
-        address = await asyncio.wait_for(host.send_sync_command(HCI_Read_BD_ADDR_Command()), timeout)
-        result["bd_addr"] = address.bd_addr.to_string(False)
-
-        features = host.local_le_features if hasattr(host, "local_le_features") else None
-        support = {
-            "le_2m_phy": bool(features & LeFeature.LE_2M_PHY) if features is not None else None,
-            "le_coded_phy": bool(features & LeFeature.LE_CODED_PHY) if features is not None else None,
-            "le_extended_advertising": bool(features & LeFeature.LE_EXTENDED_ADVERTISING)
-            if features is not None
-            else None,
-            "le_encryption": bool(features & LeFeature.LE_ENCRYPTION) if features is not None else None,
-            "connection_parameters_request": bool(
-                features & LeFeature.CONNECTION_PARAMETERS_REQUEST_PROCEDURE
+        try:
+            bulk_event_demux = install_ax201_bulk_event_demux(transport.source)
+            device = Device.with_hci(
+                "NthBridgeProbe",
+                Address.generate_static_address(),
+                transport.source,
+                transport.sink,
             )
-            if features is not None
-            else None,
-        }
-        result["le_features"] = support
+            install_ax201_driver_factory(device.host, bulk_event_demux)
+            host = device.host
+            await device.power_on()
+        except (AttributeError, TypeError, NameError) as exc:
+            raise ProbeApiError(
+                f"The installed Bumble does not provide the API this probe calls: "
+                f"{type(exc).__name__}: {exc}\n"
+                "  This is a Python package mismatch, not a Bluetooth driver fault.\n"
+                "  The HCI transport itself opened fine. Run START.bat setup to install\n"
+                "  the pinned Bumble version from requirements.txt."
+            ) from exc
+        except IntelAX201Error as exc:
+            raise ProbeInitializationError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 - controller refused a command
+            raise ProbeError(
+                f"Controller initialization failed over {transport_name}: "
+                f"{type(exc).__name__}: {exc}\n"
+                "  The HCI transport opened successfully. Check the controller's "
+                "initialization state, not the WinUSB binding."
+            ) from exc
 
-        if host.supports_command(HCI_LE_READ_BUFFER_SIZE_V2_COMMAND):
-            buffers = await asyncio.wait_for(
-                host.send_sync_command(HCI_LE_Read_Buffer_Size_V2_Command()), timeout
-            )
-            result["acl_mtu"] = int(getattr(buffers, "le_acl_data_packet_length", 0))
-            result["acl_packets"] = int(getattr(buffers, "total_num_le_acl_data_packets", 0))
-
-        if host.supports_command(HCI_LE_READ_MAXIMUM_DATA_LENGTH_COMMAND):
-            length = await asyncio.wait_for(
-                host.send_sync_command(HCI_LE_Read_Maximum_Data_Length_Command()), timeout
-            )
-            result["max_tx_octets"] = int(getattr(length, "supported_max_tx_octets", 0))
-
-        if host.supports_command(HCI_LE_READ_MINIMUM_SUPPORTED_CONNECTION_INTERVAL_COMMAND):
-            interval = await asyncio.wait_for(
-                host.send_sync_command(HCI_LE_Read_Minimum_Supported_Connection_Interval_Command()),
+        result: dict = {"transport": transport_name, "reachable": True}
+        try:
+            info = await asyncio.wait_for(
+                host.send_sync_command(HCI_Read_Local_Version_Information_Command()),
                 timeout,
             )
-            # Reported in 125 us units.
-            result["min_interval_ms"] = (
-                int(getattr(interval, "minimum_supported_connection_interval", 0)) * 0.125
-            )
-    except (AttributeError, TypeError, NameError) as exc:
-        raise ProbeApiError(
-            f"Bumble answered, but this probe called an API it does not have: "
-            f"{type(exc).__name__}: {exc}\n"
-            "  This is a Python package mismatch, not a Bluetooth driver fault.\n"
-            "  Run START.bat setup to install the pinned Bumble version."
-        ) from exc
-    finally:
-        try:
-            await device.power_off()
-        finally:
-            await transport.close()
+            result["manufacturer"] = getattr(info, "company_identifier", None)
+            result["hci_version"] = int(getattr(info, "hci_version", 0))
+            result["firmware"] = f"{getattr(info, 'hci_subversion', 0):#06x}"
 
-    return result
+            address = await asyncio.wait_for(
+                host.send_sync_command(HCI_Read_BD_ADDR_Command()), timeout
+            )
+            result["bd_addr"] = address.bd_addr.to_string(False)
+
+            features = host.local_le_features if hasattr(host, "local_le_features") else None
+            support = {
+                "le_2m_phy": bool(features & LeFeature.LE_2M_PHY)
+                if features is not None
+                else None,
+                "le_coded_phy": bool(features & LeFeature.LE_CODED_PHY)
+                if features is not None
+                else None,
+                "le_extended_advertising": bool(features & LeFeature.LE_EXTENDED_ADVERTISING)
+                if features is not None
+                else None,
+                "le_encryption": bool(features & LeFeature.LE_ENCRYPTION)
+                if features is not None
+                else None,
+                "connection_parameters_request": bool(
+                    features & LeFeature.CONNECTION_PARAMETERS_REQUEST_PROCEDURE
+                )
+                if features is not None
+                else None,
+            }
+            result["le_features"] = support
+
+            if host.supports_command(HCI_LE_READ_BUFFER_SIZE_V2_COMMAND):
+                buffers = await asyncio.wait_for(
+                    host.send_sync_command(HCI_LE_Read_Buffer_Size_V2_Command()), timeout
+                )
+                result["acl_mtu"] = int(
+                    getattr(buffers, "le_acl_data_packet_length", 0)
+                )
+                result["acl_packets"] = int(
+                    getattr(buffers, "total_num_le_acl_data_packets", 0)
+                )
+
+            if host.supports_command(HCI_LE_READ_MAXIMUM_DATA_LENGTH_COMMAND):
+                length = await asyncio.wait_for(
+                    host.send_sync_command(HCI_LE_Read_Maximum_Data_Length_Command()),
+                    timeout,
+                )
+                result["max_tx_octets"] = int(
+                    getattr(length, "supported_max_tx_octets", 0)
+                )
+
+            if host.supports_command(HCI_LE_READ_MINIMUM_SUPPORTED_CONNECTION_INTERVAL_COMMAND):
+                interval = await asyncio.wait_for(
+                    host.send_sync_command(
+                        HCI_LE_Read_Minimum_Supported_Connection_Interval_Command()
+                    ),
+                    timeout,
+                )
+                # Reported in 125 us units.
+                result["min_interval_ms"] = (
+                    int(
+                        getattr(
+                            interval,
+                            "minimum_supported_connection_interval",
+                            0,
+                        )
+                    )
+                    * 0.125
+                )
+        except (AttributeError, TypeError, NameError) as exc:
+            raise ProbeApiError(
+                f"Bumble answered, but this probe called an API it does not have: "
+                f"{type(exc).__name__}: {exc}\n"
+                "  This is a Python package mismatch, not a Bluetooth driver fault.\n"
+                "  Run START.bat setup to install the pinned Bumble version."
+            ) from exc
+        return result
+    finally:
+        if device is not None:
+            with contextlib.suppress(Exception):
+                await device.power_off()
+        with contextlib.suppress(Exception):
+            await transport.close()
 
 
 def _vendor_name(identifier) -> str:
@@ -222,7 +261,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--transport", default=DEFAULT_TRANSPORT)
     parser.add_argument("--json", action="store_true", help="machine-readable output")
     parser.add_argument("--timeout", type=float, default=10.0)
+    parser.add_argument("--verbose", action="store_true", help="log HCI commands and events")
     args = parser.parse_args(argv)
+
+    if args.verbose:
+        logging.basicConfig(
+            level=logging.DEBUG,
+            format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+        )
+        # The AX201 secure-send trace is intentionally summarized by the
+        # adapter so debug mode never dumps megabytes of firmware bytes.
+        logging.getLogger("bumble.host").setLevel(logging.INFO)
+        logging.getLogger("bumble.transport.usb").setLevel(logging.INFO)
 
     try:
         result = asyncio.run(probe(args.transport, args.timeout))
@@ -233,6 +283,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps({"reachable": None, "error": str(exc), "kind": "api"}))
         return 4
+    except ProbeInitializationError as exc:
+        print(f"HCI controller initialization failed: {exc}", file=sys.stderr)
+        if args.json:
+            print(
+                json.dumps(
+                    {"reachable": False, "error": str(exc), "kind": "initialization"}
+                )
+            )
+        return 5
     except ProbeError as exc:
         print(f"HCI probe failed: {exc}", file=sys.stderr)
         if args.json:
