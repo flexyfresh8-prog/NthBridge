@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Native build output (rebuilt by START.bat / tools/build_native.py)
+.build/
+*.dll
+*.pdb
+*.ilk
+*.obj
+
+# Local settings and logs (real ones live in %APPDATA%\NthBridge)
+*.log
+config.local.json
+
+# Editors and OS noise
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store

@@ -1,0 +1,90 @@
+{
+  "pipeline": [
+    {
+      "events": 60000,
+      "reports": 60000,
+      "simulated_seconds": 480.0,
+      "report_rate_hz": 125.0,
+      "per_call_us": {
+        "count": 15000,
+        "mean": 2.816,
+        "median": 2.758,
+        "p95": 2.887,
+        "p99": 4.728,
+        "max": 27.086
+      },
+      "cpu_share_percent": 0.0274
+    },
+    {
+      "events": 60000,
+      "reports": 60000,
+      "simulated_seconds": 480.0,
+      "report_rate_hz": 125.0,
+      "per_call_us": {
+        "count": 15000,
+        "mean": 2.771,
+        "median": 2.734,
+        "p95": 2.865,
+        "p99": 3.641,
+        "max": 19.025
+      },
+      "cpu_share_percent": 0.0269
+    },
+    {
+      "events": 60000,
+      "reports": 60000,
+      "simulated_seconds": 480.0,
+      "report_rate_hz": 125.0,
+      "per_call_us": {
+        "count": 15000,
+        "mean": 2.766,
+        "median": 2.728,
+        "p95": 2.855,
+        "p99": 3.828,
+        "max": 22.293
+      },
+      "cpu_share_percent": 0.0269
+    }
+  ],
+  "engine": [
+    {
+      "events": 3104,
+      "pdus_submitted": 3012,
+      "wall_seconds": 0.064,
+      "throughput_events_per_s": 48571.0,
+      "processing_us": {
+        "median": 8.0,
+        "p95": 9.0,
+        "p99": 12.0,
+        "max": 63.08
+      },
+      "note": "software path only; synthetic event timestamps, so capture-to-consume and submit latency are deliberately not reported here"
+    },
+    {
+      "events": 3104,
+      "pdus_submitted": 3012,
+      "wall_seconds": 0.063,
+      "throughput_events_per_s": 49093.0,
+      "processing_us": {
+        "median": 8.0,
+        "p95": 9.0,
+        "p99": 12.0,
+        "max": 70.03
+      },
+      "note": "software path only; synthetic event timestamps, so capture-to-consume and submit latency are deliberately not reported here"
+    },
+    {
+      "events": 3104,
+      "pdus_submitted": 3012,
+      "wall_seconds": 0.063,
+      "throughput_events_per_s": 48951.0,
+      "processing_us": {
+        "median": 8.0,
+        "p95": 9.0,
+        "p99": 12.0,
+        "max": 87.61
+      },
+      "note": "software path only; synthetic event timestamps, so capture-to-consume and submit latency are deliberately not reported here"
+    }
+  ]
+}

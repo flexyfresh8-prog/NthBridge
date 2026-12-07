@@ -1,0 +1,20 @@
+# NthBridge runtime and test dependencies.
+#
+# Pinned deliberately: Bumble's HCI/GATT APIs move between releases, and the
+# peripheral implementation here was written and validated against 0.0.236.
+# START.bat installs exactly these versions into .venv and caches the wheels.
+
+bumble==0.0.236
+
+# Qt for Python. PySide6-Essentials is the subset that contains QtCore, QtGui,
+# QtQml and QtQuick, which is all the interface uses; it avoids pulling in the
+# multi-hundred-megabyte addons that NthBridge never imports.
+PySide6-Essentials==6.9.2
+
+# CPU and RSS figures for the dashboard. Absent values are shown as "—" rather
+# than invented, so this stays optional at runtime.
+psutil==7.2.2
+
+# Development / verification only.
+pytest==9.2.0
+pytest-asyncio==1.5.0
