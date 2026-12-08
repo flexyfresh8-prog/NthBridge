@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 import pytest
+import nthbridge
 from bumble import core, gatt
 from bumble.controller import Controller
 from bumble.link import LocalLink
@@ -23,11 +24,16 @@ class VirtualTransport(Transport):
     async def close(self):
         return None
 
-async def test_hogp_companion_services_present(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mouse_only, product_id", [(False, 1), (True, 2)])
+async def test_hogp_companion_services_present(monkeypatch, tmp_path, mouse_only, product_id):
     async def open_virtual(name):
         return VirtualTransport()
     monkeypatch.setattr(peripheral_module, "open_transport", open_virtual)
-    peripheral = HciPeripheral(PeripheralSettings(keystore=str(tmp_path/"bonds.json"), address="C0:11:22:33:44:55"))
+    monkeypatch.setattr(nthbridge, "__version__", "3.7.42")
+    peripheral = HciPeripheral(PeripheralSettings(
+        keystore=str(tmp_path / "bonds.json"), address="C0:11:22:33:44:55",
+        mouse_only=mouse_only,
+    ))
     await peripheral.open()
     try:
         services = peripheral.device.gatt_server.services
@@ -39,6 +45,8 @@ async def test_hogp_companion_services_present(monkeypatch, tmp_path):
         dis_uuids = [c.uuid for c in dis.characteristics]
         assert core.UUID(0x2A50) in dis_uuids
         assert core.UUID(0x2A29) in dis_uuids
+        pnp_id = next(c.value for c in dis.characteristics if c.uuid == core.UUID(0x2A50))
+        assert pnp_id == bytes([2, 0x09, 0x12, product_id, 0, 7, 3])
         bas = next(s for s in services if s.uuid == core.UUID(0x180F))
         assert core.UUID(0x2A19) in [c.uuid for c in bas.characteristics]
     finally:

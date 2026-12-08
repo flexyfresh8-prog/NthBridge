@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from bumble import core, gatt
+from bumble import att, gatt
 from bumble.testing.test_utils import TwoDevices
 
 from nthbridge.bt import hid_descriptors as hid
@@ -36,8 +36,6 @@ def _peripheral(devices: TwoDevices):
 async def test_service_discovery_and_report_map():
     devices, service = await _make_pair()
     client = _central(devices)
-    await client.pair()
-    await asyncio.sleep(0.05)
 
     services = await client.gatt_client.discover_services(
         [gatt.GATT_HUMAN_INTERFACE_DEVICE_SERVICE]
@@ -52,10 +50,26 @@ async def test_service_discovery_and_report_map():
     assert gatt.GATT_PROTOCOL_MODE_CHARACTERISTIC in uuids
     assert uuids.count(gatt.GATT_REPORT_CHARACTERISTIC) == 4
 
-    report_map = await client.gatt_client.read_value(
-        next(c for c in characteristics if c.uuid == gatt.GATT_REPORT_MAP_CHARACTERISTIC)
-    )
+    report_map_char = next(c for c in characteristics if c.uuid == gatt.GATT_REPORT_MAP_CHARACTERISTIC)
+    report_refs = []
+    for characteristic in characteristics:
+        if characteristic.uuid == gatt.GATT_REPORT_CHARACTERISTIC:
+            descriptors = await client.gatt_client.discover_descriptors(characteristic)
+            report_refs.extend(d for d in descriptors if d.type == gatt.GATT_REPORT_REFERENCE_DESCRIPTOR)
+    assert len(report_refs) == 4
+    for descriptor in (report_map_char, *report_refs):
+        with pytest.raises(att.ATT_Error) as caught:
+            await client.gatt_client.read_value(descriptor)
+        assert caught.value.error_code == att.ErrorCode.INSUFFICIENT_ENCRYPTION
+
+    await client.pair()
+    await asyncio.sleep(0.05)
+    report_map = await client.gatt_client.read_value(report_map_char)
     assert report_map == hid.build_report_descriptor()
+    assert {await client.gatt_client.read_value(ref) for ref in report_refs} == {
+        bytes([hid.REPORT_ID_KEYBOARD, 1]), bytes([hid.REPORT_ID_KEYBOARD, 2]),
+        bytes([hid.REPORT_ID_MOUSE, 1]), bytes([hid.REPORT_ID_CONSUMER, 1]),
+    }
 
 
 async def test_notification_delivers_keyboard_report():

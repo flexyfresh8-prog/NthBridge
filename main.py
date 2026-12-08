@@ -38,6 +38,8 @@ def configure_logging(verbose: bool = False) -> None:
     log_dir.mkdir(parents=True, exist_ok=True)
     root = logging.getLogger()
     root.setLevel(logging.DEBUG if verbose else logging.INFO)
+    # Bumble debug logs contain raw ACL payloads, including keyboard reports.
+    logging.getLogger("bumble").setLevel(logging.INFO)
 
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")
 

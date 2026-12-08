@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from bumble import controller as bumble_controller
+from bumble import core
 from bumble import device as bumble_device
 from bumble.controller import Controller
 from bumble.link import LocalLink
@@ -67,6 +67,8 @@ def test_device_api_used_by_this_code_exists() -> None:
         "update_connection_parameters",
         "get_connection_phy",
         "get_connection_rssi",
+        "indicate_subscriber",
+        "is_advertising",
     ):
         assert hasattr(bumble_device.Device, name), f"Device.{name} is missing"
 
@@ -186,14 +188,39 @@ async def test_virtual_controller_reports_bytes_for_advertising(
         return VirtualTransport()
 
     monkeypatch.setattr(peripheral_module, "open_transport", open_virtual)
-    peripheral = HciPeripheral(
-        PeripheralSettings(keystore=str(tmp_path / "bonds.json"))
-    )
+    peripheral = HciPeripheral(PeripheralSettings(name="超長 Bluetooth mouse 🎮"))
     payload = peripheral._advertising_data()
     assert isinstance(payload, bytes)
-    # Flags, 16-bit HID service, appearance, local name: four AD structures.
+    assert len(payload) <= 31
     assert payload[0] == 0x02 and payload[1] == 0x01
     assert b"\x03\x03\x12\x18" in payload
+    assert b"\x02\x0a\x00" in payload
+    data = core.AdvertisingData.from_bytes(payload)
+    assert data.get(core.AdvertisingData.SHORTENED_LOCAL_NAME) == "超長 Bluetoot"
+
+
+async def test_advertising_switches_interval_only_while_enabled(monkeypatch):
+    async def open_virtual(name):
+        return VirtualTransport()
+
+    monkeypatch.setattr(peripheral_module, "open_transport", open_virtual)
+    assert peripheral_module.FAST_ADVERTISING_SECONDS == 30.0
+    monkeypatch.setattr(peripheral_module, "FAST_ADVERTISING_SECONDS", 0)
+    peripheral = HciPeripheral(PeripheralSettings())
+    await peripheral.open()
+    try:
+        await peripheral.start_advertising()
+        assert peripheral.device.advertising_interval_min == 20
+        assert peripheral.device.advertising_interval_max == 20
+        await peripheral._slow_advertising_task
+        assert peripheral.device.is_advertising
+        assert peripheral.device.advertising_interval_min == 152.5
+        assert peripheral.device.advertising_interval_max == 152.5
+        await peripheral.stop_advertising()
+        await peripheral._slow_advertising()
+        assert not peripheral.device.is_advertising
+    finally:
+        await peripheral.close()
 
 
 @pytest.mark.parametrize("address", ["C0:11:22:33:44:55"])

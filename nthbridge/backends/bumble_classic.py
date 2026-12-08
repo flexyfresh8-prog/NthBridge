@@ -12,11 +12,12 @@ import asyncio
 import logging
 import time
 from contextlib import AsyncExitStack
+from zlib import crc32
 
 from bumble import core, device, l2cap, sdp
 from bumble.transport import open_transport
 
-from nthbridge import paths
+from nthbridge import paths, product_version
 from nthbridge.backends.base import Backend, BackendInfo, BackendUnsupported, ConnectionShim, report_parts
 from nthbridge.bt import hid_descriptors as hid
 from nthbridge.bt.peripheral import ControllerStatus
@@ -27,6 +28,14 @@ HID_CONTROL_PSM = 0x11
 HID_INTERRUPT_PSM = 0x13
 HIDP_DATA_INPUT = 0xA1
 HIDP_HANDSHAKE_OK = 0x00
+HID_RECORD_HANDLE = 0x00010001
+DID_RECORD_HANDLE = 0x00010002
+CLASS_OF_DEVICE = 0x002580
+
+# Assigned Numbers §5.1.6. Bumble defines the universal SDP IDs but omits
+# the ServiceDiscoveryServer-specific IDs.
+SDP_VERSION_NUMBER_LIST = 0x0200
+SDP_SERVICE_DATABASE_STATE = 0x0201
 
 
 def build_hid_sdp_record(descriptor, name):
@@ -37,6 +46,7 @@ def build_hid_sdp_record(descriptor, name):
     hidp = U(0x0011)
     browse = U(0x1002)
     return [
+        sdp.ServiceAttribute(0x0000, DE.unsigned_integer_32(HID_RECORD_HANDLE)),
         sdp.ServiceAttribute(0x0001, DE.sequence([DE.uuid(hid_uuid)])),
         sdp.ServiceAttribute(0x0004, DE.sequence([
             DE.sequence([DE.uuid(l2cap_u), DE.unsigned_integer_16(HID_CONTROL_PSM)]),
@@ -65,7 +75,62 @@ def build_hid_sdp_record(descriptor, name):
             DE.sequence([DE.unsigned_integer_16(0x0409), DE.unsigned_integer_16(0x0100)])])),
         sdp.ServiceAttribute(0x020D, DE.boolean(True)),
         sdp.ServiceAttribute(0x020E, DE.boolean(False)),
+        sdp.ServiceAttribute(0x020F, DE.unsigned_integer_16(720)),
+        sdp.ServiceAttribute(0x0210, DE.unsigned_integer_16(72)),
     ]
+
+
+def build_did_sdp_record():
+    U = core.UUID.from_16_bits
+    DE = sdp.DataElement
+    did_uuid = U(0x1200)
+    return [
+        sdp.ServiceAttribute(0x0000, DE.unsigned_integer_32(DID_RECORD_HANDLE)),
+        sdp.ServiceAttribute(0x0001, DE.sequence([DE.uuid(did_uuid)])),
+        sdp.ServiceAttribute(0x0004, DE.sequence([
+            DE.sequence([DE.uuid(U(0x0100)), DE.unsigned_integer_16(sdp.SDP_PSM)]),
+            DE.sequence([DE.uuid(core.BT_SDP_PROTOCOL_ID)]),
+        ])),
+        sdp.ServiceAttribute(0x0005, DE.sequence([DE.uuid(sdp.SDP_PUBLIC_BROWSE_ROOT)])),
+        sdp.ServiceAttribute(0x0009, DE.sequence([
+            DE.sequence([DE.uuid(did_uuid), DE.unsigned_integer_16(0x0103)]),
+        ])),
+        sdp.ServiceAttribute(0x0200, DE.unsigned_integer_16(0x0103)),
+        sdp.ServiceAttribute(0x0201, DE.unsigned_integer_16(0x1209)),
+        sdp.ServiceAttribute(0x0202, DE.unsigned_integer_16(0x0001)),
+        sdp.ServiceAttribute(0x0203, DE.unsigned_integer_16(product_version())),
+        sdp.ServiceAttribute(0x0204, DE.boolean(True)),
+        sdp.ServiceAttribute(0x0205, DE.unsigned_integer_16(0x0002)),
+    ]
+
+
+def build_sdp_records(descriptor, name):
+    DE = sdp.DataElement
+    records = {
+        HID_RECORD_HANDLE: build_hid_sdp_record(descriptor, name),
+        DID_RECORD_HANDLE: build_did_sdp_record(),
+    }
+    # Apple's §56.11.2 also calls for cache invalidation on attribute edits.
+    # Derive the state from the records so it survives restarts and tracks edits.
+    record_bytes = bytes(DE.sequence([
+        DE.sequence([
+            element
+            for attribute in record
+            for element in (DE.unsigned_integer_16(attribute.id), attribute.value)
+        ])
+        for record in records.values()
+    ]))
+    records[0] = [
+        sdp.ServiceAttribute(0x0000, DE.unsigned_integer_32(0)),
+        sdp.ServiceAttribute(0x0001, DE.sequence([
+            DE.uuid(core.UUID.from_16_bits(0x1000)),
+        ])),
+        sdp.ServiceAttribute(SDP_VERSION_NUMBER_LIST, DE.sequence([
+            DE.unsigned_integer_16(0x0100),
+        ])),
+        sdp.ServiceAttribute(SDP_SERVICE_DATABASE_STATE, DE.unsigned_integer_32(crc32(record_bytes))),
+    ]
+    return records
 
 
 class BumbleClassicBackend(Backend):
@@ -97,23 +162,22 @@ class BumbleClassicBackend(Backend):
         config = device.DeviceConfiguration(
             name=self.settings.device_name, classic_enabled=True, le_enabled=False,
             connectable=True, discoverable=True,
+            class_of_device=CLASS_OF_DEVICE,
             io_capability=device.pairing.PairingDelegate.IoCapability.NO_OUTPUT_NO_INPUT,
-            keystore=str(paths.keystore_path()))
+            keystore=f"JsonKeyStore:{paths.keystore_path()}")
         self._device = device.Device.from_config_with_hci(config, source, sink)
         self._device.on(device.Device.EVENT_CONNECTION, self._on_connection)
-        self._device.on(device.Device.EVENT_DISCONNECTION, self._on_disconnection)
-        await self._device.power_on()
-        self._device.sdp_server.service_records[0x00010001] = build_hid_sdp_record(
-            hid.build_report_descriptor(), self.settings.device_name)
+        self._device.sdp_server.service_records.update(build_sdp_records(
+            hid.build_report_descriptor(), self.settings.device_name))
         self._device.l2cap_channel_manager.create_classic_server(
             spec=l2cap.ClassicChannelSpec(psm=HID_CONTROL_PSM), handler=self._on_control_channel)
         self._device.l2cap_channel_manager.create_classic_server(
             spec=l2cap.ClassicChannelSpec(psm=HID_INTERRUPT_PSM), handler=self._on_interrupt_channel)
+        await self._device.power_on()
         self.peripheral.status = ControllerStatus(
             available=True, transport=self.settings.transport, manufacturer="Intel (Classic)",
             address=str(self._device.public_address), le_encryption=True)
-        self.address = str(self._device.public_address)
-        self.set_stage("controller", "ok", f"Classic controller {self.address}")
+        self.set_stage("controller", "ok", f"Classic controller {self.peripheral.status.address}")
         return self.peripheral.status
 
     async def start(self):
@@ -125,9 +189,10 @@ class BumbleClassicBackend(Backend):
     def _on_connection(self, connection):
         self.set_stage("connected", "ok", "iPad connected (Classic)")
         connection.on(connection.EVENT_CONNECTION_ENCRYPTION_CHANGE, self._on_encryption)
+        connection.on(connection.EVENT_DISCONNECTION, self._on_disconnection)
         if self.on_connection:
             self.on_connection(ConnectionShim(encrypted=False))
-        asyncio.create_task(self._secure(connection))
+        connection.cancel_on_disconnection(self._secure(connection))
 
     async def _secure(self, connection):
         try:
@@ -142,7 +207,7 @@ class BumbleClassicBackend(Backend):
         self.set_stage("encrypted", "ok", "link encrypted")
         self._update_ready()
 
-    def _on_disconnection(self, connection, reason):
+    def _on_disconnection(self, reason):
         self._interrupt = None
         self._control = None
         self._encrypted = False

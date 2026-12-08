@@ -1,8 +1,8 @@
 # iPadOS 27+ Bluetooth HID — research findings and changes
 
-Research date: 2026-12-08. Scope: iPadOS 27 / iOS 27 BLE HID acceptance. Every
-claim below cites a source and is labelled **confirmed** (documented/measured by
-a referenced source) or **hypothesis** (plausible, not yet verified on iPadOS 27).
+Research date 2026-12-08. Scope includes BLE HID and Classic HID on iPadOS 27.
+**Confirmed** refers to published specifications or attributed observations.
+**Hypothesis** refers to behavior still to be tested on a physical iPad.
 
 ## What the iPadOS 27 release notes actually say
 
@@ -11,7 +11,42 @@ change**. The only Core Bluetooth entry is a Channel Sounding ranging fix.
 So there is no documented iPadOS 27-specific HID regression to target.
 Source: https://developer.apple.com/documentation/ios-ipados-release-notes/ios-ipados-27-release-notes
 
-## Confirmed requirements (from working implementations + specs)
+## Confirmed specification guidance
+
+- **BLE discovery and security.** Service and characteristic discovery stays
+  open. Bumble requires encryption to read the Report Map and each input or
+  output Report Reference. The central initiates pairing after an ATT security
+  error. Both BLE backends publish Battery and Device Information alongside HID
+  and advertise the HID UUID. [Apple ADG §§57.4, 57.9–57.10](https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf#page=343) · [HOGP 1.0 §§4.8, 6](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/HOGP_v1.0/out/en/index-en.html)
+- **BLE discovery and connection timing.** Advertising starts at 20 ms and
+  switches to 152.5 ms after 30 seconds if still unconnected. The legacy
+  payload includes a nominal 0 dBm TX Power field. The requested interval ladder
+  is 11.25, 15, and 30 ms with low latency enabled, or 15 and 30 ms otherwise.
+  Requests use latency zero and a 6 s supervision timeout. Apple's general
+  min/max rule calls for a 15 ms spread or a fixed 15 ms request. The fixed
+  30 ms fallback is part of the requested NthBridge ladder and remains subject
+  to host acceptance. [Apple ADG §§57.4–57.6](https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf#page=343)
+- **DLE and MTU.** Bumble requests Data Length Extension as soon as the link
+  connects, responds to the central's ATT MTU request, and starts connection
+  parameter tuning after about one second. Capture the LL and ATT exchanges
+  to verify ordering on the AX201. [Apple ADG §§57.7, 57.11](https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf#page=345)
+- **GAP name and GATT cache.** The GAP name supports reads and writes.
+  Bumble supplies a Core Database Hash with the specified all-zero AES-CMAC
+  key. NthBridge stores the hash key, a profile fingerprint, and each bonded
+  client's Service Changed subscription and acknowledged fingerprint in
+  `bonds.gatt.json` beside the bond settings. After encryption, a subscribed
+  client with a stale fingerprint receives an indication covering
+  `0x0001–0xFFFF`, including any old and new HID handles. [Apple ADG §§57.12.1–57.12.2](https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf#page=347) · [Bluetooth Core Vol 3, Part G §§2.5.2, 7.1, 7.3](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-60/out/en/host/generic-attribute-profile--gatt-.html)
+- **Device identity and Classic SDP.** BLE PnP ID and Classic DID use source
+  `0x02` and VID `0x1209`. The bridge uses PID `0x0001` and the mouse
+  probe uses `0x0002`. Product version encodes the package major and minor
+  numbers. Classic sets CoD `0x002580`, publishes DID 1.3, and exposes
+  ServiceDatabaseState on the SDP server record. That value tracks the contents
+  of the published HID and DID records. HID SDP includes SSR values 720/72.
+  Classic reports retain their in-band Report ID and fit within 22 bytes.
+  [Apple ADG §§56.8, 56.11.1–56.11.2](https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf#page=334) · [Apple ADG §56.13](https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf#page=342) · [Bluetooth Core Vol 3, Part B §5.2](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-60/out/en/host/service-discovery-protocol--sdp--specification.html) · [Bluetooth Assigned Numbers §5.1.6](https://www.bluetooth.com/wp-content/uploads/Files/Specification/Assigned_Numbers.pdf)
+
+## Confirmed observations from other implementations
 
 1. **HOGP requires an encrypted link; hosts ignore input over an unencrypted
    link.** The windows-ble-hid owner states this directly, and its `--plain`
@@ -45,9 +80,8 @@ Source: https://developer.apple.com/documentation/ios-ipados-release-notes/ios-i
 - RPA / accept-list / directed advertising required: **falsified**.
 Source: DEVELOPMENT.md "Reconnect hypotheses already tested" (URL above).
 
-These directly contradict the earlier V1 assumption that Battery + DIS were the
-missing acceptance requirement. They are retained as harmless, but they are not
-the fix.
+Battery and DIS remain part of both Bumble BLE profiles. The cited tests did
+not establish that their absence causes an iPadOS binding failure.
 
 ## Hypotheses (not yet verified on iPadOS 27 hardware)
 
@@ -68,9 +102,10 @@ the fix.
 - New **protocol trace** (`nthbridge/bt/trace.py`): logs connected / encrypted /
   Report Map read / HID Info read / CCCD subscribe (handle) / notification (handle)
   / TX completion, surfaced in the dashboard diagnostics panel.
-- New **mouse-only probe backend** (`bumble_ble_mouse`): minimal single 16-bit
-  mouse report (ID 1), appearance Mouse, sends one known-valid +30 X movement via
-  Test mouse, bypassing Windows capture entirely.
+- **Mouse-only probe** (`bumble_ble_mouse`): one 16-bit mouse report (ID 1),
+  Mouse appearance, Battery and Device Information. **Test mouse** submits a
+  seven-byte +30 X movement through the real notification path. The virtual
+  controller test verifies delivery to a Bumble client.
 
 ## How to find the exact failing stage on the iPad
 
@@ -82,5 +117,14 @@ the fix.
    - notifications > 0 but no movement -> report-format/acceptance problem.
 3. Press **Test mouse (->30)**. A genuine movement on the iPad confirms the mouse
    path; then switch back to the composite backend for keyboard + mouse.
+4. With AssistiveTouch off, check for pointer movement, **Settings → General →
+   Trackpad & Mouse**, and detection and input through `GCMouse` in a test app.
+   Use an over-the-air sniffer to check DLE before ATT MTU, then encryption, HID
+   values and Report References, input CCCD writes, and the seven-byte mouse
+   notification. Repeat after reconnecting and after switching report maps.
+   [Apple GCMouse documentation](https://developer.apple.com/documentation/gamecontroller/gcmouse)
 
-A submitted report is never treated as proof of delivery.
+If an older bond has no recorded Service Changed subscription or rediscovery
+fails, choose **Forget This Device** on the iPad, use **Forget paired devices**
+in NthBridge, then pair again. Physical pointer acceptance, the settings pane,
+`GCMouse`, and the sniffer sequence remain unverified.

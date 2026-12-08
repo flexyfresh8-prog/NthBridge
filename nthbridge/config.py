@@ -95,17 +95,20 @@ class Settings:
 
     def save(self, path: Path | None = None) -> None:
         self.validate()
-        path = Path(path or paths.config_path())
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(asdict(self), indent=2, sort_keys=True)
-        fd, temp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(payload)
-            os.replace(temp, path)
-        finally:
-            if os.path.exists(temp):
-                os.unlink(temp)
+        save_json_settings(Path(path or paths.config_path()), asdict(self))
+
+
+def save_json_settings(path: Path, values: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(values, indent=2, sort_keys=True)
+    fd, temp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
 
 
 # ---------------------------------------------------------------------------

@@ -12,7 +12,9 @@ from nthbridge import paths
 from nthbridge.backends.base import Backend, BackendInfo, report_parts
 from nthbridge.bt.link import HidLink
 from nthbridge.bt.trace import ProtocolTrace
-from nthbridge.bt.peripheral import HciPeripheral, PeripheralSettings
+from nthbridge.bt.peripheral import (
+    HciPeripheral, INTERVAL_LADDER, NORMAL_INTERVAL_LADDER, PeripheralSettings,
+)
 from nthbridge.input.pipeline import Report
 
 logger = logging.getLogger(__name__)
@@ -38,15 +40,16 @@ class BumbleBleBackend(Backend):
             keystore=str(paths.keystore_path()),
             auto_reconnect=self.settings.auto_reconnect,
             request_2m_phy=self.settings.prefer_2m_phy,
-            interval_ladder=(((7.5, 7.5), (7.5, 15.0), (15.0, 15.0))
+            interval_ladder=(INTERVAL_LADDER
                              if self.settings.request_low_interval
-                             else ((15.0, 15.0), (15.0, 30.0))))
+                             else NORMAL_INTERVAL_LADDER))
         self._p = HciPeripheral(ps)
         self._p.on_connection = self._conn
         self._p.on_disconnection = self._disc
         status = await self._p.open()
         self.peripheral = self._p
         self.address = self._p.settings.address
+        self.settings.irk = self._p.settings.irk
         self._link = HidLink(self._p.service)
         self._link.on_subscription_changed = self._sub_changed
         self._link.tx.install(self._p.device)

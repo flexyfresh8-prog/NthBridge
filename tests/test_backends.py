@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import nthbridge
 from bumble import core, crypto as bcrypto
 from bumble.controller import Controller
 from bumble.link import LocalLink
@@ -49,7 +50,8 @@ def test_create_backend_default_and_unknown():
     assert create_backend("nonexistent", Settings()).info.key == "bumble_ble"
 
 
-async def test_bumble_ble_backend_open_and_tests(monkeypatch, tmp_path):
+@pytest.mark.parametrize("low_interval", [False, True])
+async def test_bumble_ble_backend_open_and_tests(monkeypatch, tmp_path, low_interval):
     from nthbridge.bt import peripheral as pmod
     from nthbridge.backends.bumble_ble import BumbleBleBackend
 
@@ -57,13 +59,18 @@ async def test_bumble_ble_backend_open_and_tests(monkeypatch, tmp_path):
         return VirtualTransport()
 
     monkeypatch.setattr(pmod, "open_transport", open_virtual)
-    s = Settings()
+    monkeypatch.setattr("nthbridge.paths.keystore_path", lambda: tmp_path / "bonds.json")
+    s = Settings(request_low_interval=low_interval)
     s.static_address = "C0:11:22:33:44:55"
     backend = BumbleBleBackend(s)
     await backend.open()
     await backend.start()
     try:
         assert backend.peripheral.status.available
+        expected_ladder = ((15.0, 15.0), (30.0, 30.0))
+        if low_interval:
+            expected_ladder = ((11.25, 11.25), *expected_ladder)
+        assert backend.peripheral.settings.interval_ladder == expected_ladder
         assert backend.stages["controller"].state == "ok"
         assert backend.stages["advertising"].state == "ok"
         ok, msg = await backend.test_keyboard()
@@ -118,6 +125,44 @@ def test_classic_sdp_record():
     desc_seq = by_id[0x0206].value.value[0].value
     assert desc_seq[0].value == 0x22
     assert bytes(desc_seq[1].value) == hid.build_report_descriptor()
+    assert by_id[0x020F].value.value == 720
+    assert by_id[0x0210].value.value == 72
+
+
+async def test_classic_controller_and_device_id(monkeypatch, tmp_path):
+    controller_settings = []
+    write_class = Controller.on_hci_write_class_of_device_command
+
+    def record_class(controller, command):
+        controller_settings.append(command.class_of_device)
+        return write_class(controller, command)
+
+    async def open_virtual(name):
+        return VirtualTransport()
+
+    monkeypatch.setattr(Controller, "on_hci_write_class_of_device_command", record_class)
+    monkeypatch.setattr(classic, "open_transport", open_virtual)
+    monkeypatch.setattr("nthbridge.paths.keystore_path", lambda: tmp_path / "bonds.json")
+    monkeypatch.setattr(nthbridge, "__version__", "3.7.42")
+    backend = classic.BumbleClassicBackend(Settings())
+    await backend.open()
+    try:
+        assert controller_settings == [0x002580]
+        assert backend._device.classic_ssp_enabled
+        records = backend._device.sdp_server.service_records
+        did = {attribute.id: attribute.value.value for attribute in records[0x00010002]}
+        assert did[0] == 0x00010002
+        assert did[1][0].value == core.UUID(0x1200)
+        assert [element.value for element in did[4][0].value] == [core.UUID(0x0100), 1]
+        assert did[4][1].value[0].value == core.BT_SDP_PROTOCOL_ID
+        assert [element.value for element in did[9][0].value] == [core.UUID(0x1200), 0x0103]
+        assert [did[i] for i in range(0x0200, 0x0206)] == [0x0103, 0x1209, 1, 0x0307, True, 2]
+        server_record = {attribute.id: attribute.value.value for attribute in records[0]}
+        assert server_record[1][0].value == core.UUID(0x1000)
+        changed = classic.build_sdp_records(hid.build_report_descriptor(), "Changed")
+        assert server_record[0x0201] != changed[0][-1].value.value
+    finally:
+        await backend.close()
 
 
 def test_classic_hidp_framing():

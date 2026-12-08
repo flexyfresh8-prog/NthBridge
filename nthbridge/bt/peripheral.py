@@ -12,15 +12,17 @@ import contextlib
 import logging
 import re
 import secrets
-from dataclasses import dataclass, field
+import struct
+from dataclasses import dataclass
 from importlib import metadata
 from typing import Any
 
-from bumble import company_ids, core, data_types, device, gatt, hci, keys, pairing
+from bumble import att, company_ids, core, data_types, device, gatt, hci, pairing
 from bumble.transport import open_transport
 
-from nthbridge import __version__
+from nthbridge import __version__, product_version
 from nthbridge.bt import hid_descriptors as hid
+from nthbridge.bt.gatt_cache import GattCache
 from nthbridge.bt.hogp import HidService
 from nthbridge.bt.intel_ax201 import (
     install_ax201_bulk_event_demux,
@@ -29,12 +31,13 @@ from nthbridge.bt.intel_ax201 import (
 
 logger = logging.getLogger(__name__)
 
-#: Ask for 7.5 ms first (BLE minimum before Bluetooth 6.2 subrating), then fall
-#: back through intervals iPadOS is known to accept.  Values are what we ask
-#: for; what is actually granted is read back from the connection.
-INTERVAL_LADDER: tuple[tuple[float, float], ...] = ((7.5, 7.5), (7.5, 15.0), (15.0, 15.0))
+# Apple ADG §57.6 permits a shorter interval for HID. The central decides.
+NORMAL_INTERVAL_LADDER = ((15.0, 15.0), (30.0, 30.0))
+INTERVAL_LADDER = ((11.25, 11.25), *NORMAL_INTERVAL_LADDER)
+SUPERVISION_TIMEOUT_MS = 6000.0
 
-SUPERVISION_TIMEOUT_MS = 5000.0
+FAST_ADVERTISING_SECONDS = 30.0
+SLOW_ADVERTISING_INTERVAL_MS = 152.5
 
 
 class _BatteryService(gatt.TemplateService):
@@ -109,7 +112,7 @@ class PeripheralSettings:
     request_data_length: bool = True
     interval_ladder: tuple[tuple[float, float], ...] = INTERVAL_LADDER
     advertising_interval_min_ms: float = 20.0
-    advertising_interval_max_ms: float = 30.0
+    advertising_interval_max_ms: float = 20.0
 
 
 class HciPeripheral:
@@ -124,7 +127,11 @@ class HciPeripheral:
         self.link = LinkStatus()
 
         self._stack: contextlib.AsyncExitStack | None = None
+        self._gatt_cache: GattCache | None = None
         self._advertising = False
+        self._advertising_enabled = False
+        self._advertising_lock = asyncio.Lock()
+        self._slow_advertising_task: asyncio.Task | None = None
         self._connect_event = asyncio.Event()
         self._disconnect_event = asyncio.Event()
 
@@ -156,7 +163,7 @@ class HciPeripheral:
             address=self._static_address(),
             irk=self._persistent_irk(),
             identity_address_type=pairing.PairingConfig.AddressType.RANDOM,
-            keystore=self.settings.keystore or None,
+            keystore=f"JsonKeyStore:{self.settings.keystore}" if self.settings.keystore else None,
             io_capability=pairing.PairingDelegate.IoCapability.NO_OUTPUT_NO_INPUT,
             le_enabled=True,
             classic_enabled=False,
@@ -173,7 +180,6 @@ class HciPeripheral:
             self.device = device.Device.from_config_with_hci(config, hci_source, hci_sink)
             install_ax201_driver_factory(self.device.host, bulk_event_demux)
             await self.device.power_on()
-            self._install_keystore()
             self._read_controller_status()
         except (AttributeError, TypeError, NameError) as error:
             self.status.error = (
@@ -192,14 +198,15 @@ class HciPeripheral:
             )
             raise PeripheralError(self.status.error) from error
 
+        self._make_device_name_writable()
         self.service = HidService(
             on_output_report=self._on_output_report,
             mouse_only=self.settings.mouse_only,
         )
         self.device.add_service(self.service)
         self.service.bind()
-        if not self.settings.mouse_only:
-            self._add_hid_companion_services()
+        self._add_hid_companion_services()
+        self._gatt_cache = GattCache(self.device, self.settings.keystore)
 
         self.device.on(self.device.EVENT_CONNECTION, self._handle_connection)
         self.device.on(self.device.EVENT_CONNECTION_FAILURE, self._handle_connection_failure)
@@ -213,7 +220,7 @@ class HciPeripheral:
         return self.status
 
     async def close(self) -> None:
-        self._advertising = False
+        await self.stop_advertising()
         if self.device and self.device.connections:
             for connection in list(self.device.connections.values()):
                 with contextlib.suppress(Exception):
@@ -229,10 +236,34 @@ class HciPeripheral:
         self.device = None
         self.status.available = False
 
+    def _make_device_name_writable(self) -> None:
+        assert self.device is not None
+        declaration, characteristic = self.device.gatt_server.get_characteristic_attributes(
+            gatt.GATT_GENERIC_ACCESS_SERVICE, gatt.GATT_DEVICE_NAME_CHARACTERISTIC
+        )
+        characteristic.properties |= gatt.Characteristic.Properties.WRITE
+        characteristic.permissions |= gatt.Attribute.WRITEABLE
+        # Bumble serializes the declaration when it registers the service.
+        declaration.value = gatt.CharacteristicDeclaration(
+            characteristic, characteristic.handle
+        ).value
+        characteristic.value = gatt.CharacteristicValue(
+            read=lambda _connection: self.settings.name.encode("utf-8"),
+            write=self._write_device_name,
+        )
+
+    def _write_device_name(self, _connection: device.Connection, value: bytes) -> None:
+        if not 1 <= len(value) <= 248:
+            raise att.ATT_Error(att.ATT_INVALID_ATTRIBUTE_LENGTH_ERROR)
+        try:
+            name = value.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise att.ATT_Error(att.ErrorCode.VALUE_NOT_ALLOWED) from error
+        self.settings.name = name
+        self.device.name = name
+
     def _add_hid_companion_services(self) -> None:
-        # HOGP requires Battery + Device Information services. iPadOS only
-        # subscribes to HID input reports when the full profile is present;
-        # otherwise it pairs and stays connected but never types or moves.
+        # Expose the companion services for both HID report maps.
         assert self.device is not None
         def u16(value: int) -> core.UUID:
             return core.UUID(value)
@@ -244,7 +275,8 @@ class HciPeripheral:
         )
         self.device.add_service(_BatteryService([battery_level]))
         serial = self.status.address or self.settings.address or "NthBridge"
-        pnp_id = (bytes([0x02]) + (0x1209).to_bytes(2,"little") + (0x0001).to_bytes(2,"little") + (0x0100).to_bytes(2,"little"))
+        product_id = 0x0002 if self.settings.mouse_only else 0x0001
+        pnp_id = struct.pack("<BHHH", 0x02, 0x1209, product_id, product_version())
         def text_char(uuid_value: int, text: str) -> gatt.Characteristic:
             return gatt.Characteristic(u16(uuid_value), properties=gatt.Characteristic.Properties.READ, permissions=gatt.Characteristic.READABLE, value=text.encode("utf-8"))
         dis_characteristics = [
@@ -286,17 +318,6 @@ class HciPeripheral:
             pass
         return irk
 
-    def _install_keystore(self) -> None:
-        assert self.device is not None
-        if not self.settings.keystore:
-            return
-        try:
-            self.device.keystore = keys.JsonKeyStore.from_device(
-                self.device, filename=self.settings.keystore
-            )
-        except Exception:  # noqa: BLE001 - bonding is optional, never fatal
-            logger.exception("could not open the bonding database")
-
     def _read_controller_status(self) -> None:
         assert self.device is not None
         host = self.device.host
@@ -327,6 +348,13 @@ class HciPeripheral:
     # -- advertising -------------------------------------------------------
 
     def _advertising_data(self) -> bytes:
+        # Flags, UUID, appearance and TX power take 14 bytes. Include a full
+        # name when it fits, and keep UTF-8 intact when shortening the name.
+        name = self.settings.name.encode("utf-8")
+        local_name = (
+            data_types.CompleteLocalName(self.settings.name) if len(name) <= 15
+            else data_types.ShortenedLocalName(name[:15].decode("utf-8", "ignore"))
+        )
         return bytes(
             core.AdvertisingData(
                 [
@@ -343,32 +371,83 @@ class HciPeripheral:
                         hid.APPEARANCE_HID_MOUSE if self.settings.mouse_only
                         else hid.APPEARANCE_HID_KEYBOARD
                     ),
-                    data_types.CompleteLocalName(self.settings.name),
+                    data_types.TxPowerLevel(0),
+                    local_name,
                 ]
             )
         )
 
     async def start_advertising(self) -> None:
         """Advertise as a connectable, scannable HID peripheral."""
+        self._advertising_enabled = True
+        await self._start_fast_advertising()
+
+    async def _start_fast_advertising(self) -> None:
+        async with self._advertising_lock:
+            if not self._advertising_enabled or self._advertising or self.connection:
+                return
+            await self._apply_advertising_interval(
+                self.settings.advertising_interval_min_ms,
+                self.settings.advertising_interval_max_ms,
+            )
+            if self._advertising:
+                if self._slow_advertising_task:
+                    self._slow_advertising_task.cancel()
+                self._slow_advertising_task = asyncio.create_task(self._slow_advertising())
+                logger.info("Advertising as %s", self.settings.name)
+
+    async def _apply_advertising_interval(self, minimum: float, maximum: float) -> None:
         assert self.device is not None
-        if self._advertising:
-            return
+        # The peripheral owns reconnects so they always start at the fast interval.
+        name = self.settings.name.encode("utf-8")
+        scan_response = (
+            bytes(core.AdvertisingData([data_types.CompleteLocalName(self.settings.name)]))
+            if 15 < len(name) <= 29 else b""
+        )
         await self.device.start_advertising(
             advertising_type=device.AdvertisingType.UNDIRECTED_CONNECTABLE_SCANNABLE,
             own_address_type=hci.OwnAddressType.RANDOM,
-            auto_restart=self.settings.auto_reconnect,
             advertising_data=self._advertising_data(),
-            advertising_interval_min=self.settings.advertising_interval_min_ms,
-            advertising_interval_max=self.settings.advertising_interval_max_ms,
+            scan_response_data=scan_response,
+            advertising_interval_min=minimum,
+            advertising_interval_max=maximum,
         )
-        self._advertising = True
-        logger.info("Advertising as %s", self.settings.name)
+        if self.connection is not None and self.device.is_advertising:
+            await self.device.stop_advertising()
+        self._advertising = self.connection is None and self.device.is_advertising
+
+    async def _slow_advertising(self) -> None:
+        await asyncio.sleep(FAST_ADVERTISING_SECONDS)
+        async with self._advertising_lock:
+            if not (self._advertising_enabled and self._advertising and self.device
+                    and self.device.is_advertising and self.connection is None):
+                return
+            try:
+                await self._apply_advertising_interval(
+                    SLOW_ADVERTISING_INTERVAL_MS, SLOW_ADVERTISING_INTERVAL_MS
+                )
+            except Exception:  # noqa: BLE001 - controller can reject the transition
+                logger.exception("Could not switch to the slow advertising interval")
+                self._advertising = self.connection is None and self.device.is_advertising
+                if not self._advertising and self.connection is None and self._advertising_enabled:
+                    try:
+                        await self._apply_advertising_interval(
+                            self.settings.advertising_interval_min_ms,
+                            self.settings.advertising_interval_max_ms,
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.exception("Could not restore fast advertising")
 
     async def stop_advertising(self) -> None:
-        if self.device and self._advertising:
-            with contextlib.suppress(Exception):
-                await self.device.stop_advertising()
-        self._advertising = False
+        self._advertising_enabled = False
+        async with self._advertising_lock:
+            if self._slow_advertising_task:
+                self._slow_advertising_task.cancel()
+                self._slow_advertising_task = None
+            if self.device:
+                with contextlib.suppress(Exception):
+                    await self.device.stop_advertising()
+            self._advertising = False
 
     # -- connection handling ----------------------------------------------
 
@@ -394,7 +473,15 @@ class HciPeripheral:
             connection.EVENT_CONNECTION_ENCRYPTION_CHANGE,
             self._handle_encryption_change,
         )
-        asyncio.create_task(self._configure_link(connection))
+        if self._gatt_cache is not None:
+            connection.on(
+                connection.EVENT_PAIRING,
+                lambda _keys: self._gatt_cache.on_encryption(connection),
+            )
+            self._gatt_cache.on_encryption(connection)
+        if self.settings.request_data_length and self.status.data_length_extension:
+            connection.cancel_on_disconnection(self._request_data_length(connection))
+        connection.cancel_on_disconnection(self._configure_link(connection))
         if self.on_connection:
             self.on_connection(connection)
 
@@ -408,18 +495,24 @@ class HciPeripheral:
         self._disconnect_event.set()
         if self.on_disconnection:
             self.on_disconnection(reason)
-        if self.settings.auto_reconnect:
+        if self.settings.auto_reconnect and self._advertising_enabled:
             asyncio.create_task(self._restart_advertising())
 
     async def _restart_advertising(self) -> None:
         await asyncio.sleep(0.2)
         try:
-            await self.start_advertising()
+            await self._start_fast_advertising()
         except Exception:  # noqa: BLE001
             logger.exception("could not restart advertising")
 
+    async def _request_data_length(self, connection: device.Connection) -> None:
+        try:
+            await self.device.set_data_length(connection, 251, 0x0848)
+        except Exception as error:  # noqa: BLE001 - optional optimisation
+            logger.info("data length request failed: %s", error)
+
     async def _configure_link(self, connection: device.Connection) -> None:
-        """Ask for 2M PHY, long PDUs and the shortest interval iPadOS allows."""
+        """Request PHY and connection parameters after giving discovery time."""
         # Give the peer a moment to finish service discovery so that a
         # parameter update request is not interpreted as a failed procedure.
         await asyncio.sleep(1.0)
@@ -434,11 +527,13 @@ class HciPeripheral:
             except Exception as error:  # noqa: BLE001 - optional optimisation
                 logger.info("2M PHY request not granted: %s", error)
 
-        if self.settings.request_data_length and self.status.data_length_extension:
+        use_l2cap = connection.role == hci.Role.PERIPHERAL
+        if use_l2cap and self.status.connection_parameters_request:
             try:
-                await self.device.set_data_length(connection, 251, 0x0848)
-            except Exception as error:  # noqa: BLE001
-                logger.info("data length request failed: %s", error)
+                features = await connection.get_remote_le_features()
+                use_l2cap = not bool(features & hci.LeFeatureMask.CONNECTION_PARAMETERS_REQUEST_PROCEDURE)
+            except Exception as error:  # noqa: BLE001 - L2CAP is the peripheral fallback
+                logger.info("Could not read peer LE features: %s", error)
 
         for minimum, maximum in self.settings.interval_ladder:
             if self.connection is not connection:
@@ -450,7 +545,7 @@ class HciPeripheral:
                     connection_interval_max=maximum,
                     max_latency=0,
                     supervision_timeout=SUPERVISION_TIMEOUT_MS,
-                    use_l2cap=(connection.role == hci.Role.PERIPHERAL),
+                    use_l2cap=use_l2cap,
                 )
                 self.link.parameters_granted = (minimum, maximum)
                 logger.info("Connection interval granted: %.1f-%.1f ms", minimum, maximum)
@@ -470,8 +565,11 @@ class HciPeripheral:
     def _handle_encryption_change(self) -> None:
         assert self.connection is not None
         self.link.encrypted = self.connection.is_encrypted
-        self.link.peer_bonded = True
-        asyncio.create_task(self._read_peer_name(self.connection))
+        if self.connection.is_encrypted:
+            self.link.peer_bonded = True
+            if self._gatt_cache is not None:
+                self._gatt_cache.on_encryption(self.connection)
+            self.connection.cancel_on_disconnection(self._read_peer_name(self.connection))
 
     async def _read_peer_name(self, connection: device.Connection) -> None:
         """Best-effort read of the peer's GAP Device Name.
@@ -526,6 +624,8 @@ class HciPeripheral:
             return
         for address, _keys in await self.device.keystore.get_all():
             await self.device.keystore.delete(address)
+        if self._gatt_cache is not None:
+            self._gatt_cache.forget_bonds()
         self.link.peer_bonded = False
 
     async def bonded_peers(self) -> list[str]:

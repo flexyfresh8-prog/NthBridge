@@ -71,7 +71,7 @@ class ProtocolTrace:
             if cid == att.ATT_CID and pdu and pdu[0] == att.Opcode.ATT_HANDLE_VALUE_NOTIFICATION:
                 handle = int.from_bytes(pdu[1:3], "little")
                 self.notifications += 1
-                self.record("notify", f"handle=0x{handle:04X} value={bytes(pdu[3:]).hex()}")
+                self.record("notify", f"handle=0x{handle:04X} length={len(pdu) - 3}")
             return _orig(cid, pdu)
         try:
             connection.send_l2cap_pdu = traced

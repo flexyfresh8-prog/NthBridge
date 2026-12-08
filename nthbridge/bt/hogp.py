@@ -161,7 +161,7 @@ class HidService(gatt.TemplateService):
             descriptors=[
                 gatt.Descriptor(
                     gatt.GATT_REPORT_REFERENCE_DESCRIPTOR,
-                    gatt.Attribute.READABLE,
+                    gatt.Attribute.READABLE | gatt.Attribute.READ_REQUIRES_ENCRYPTION,
                     bytes([report_id, 0x01]),  # (report ID, input report)
                 )
             ],
@@ -187,7 +187,7 @@ class HidService(gatt.TemplateService):
             descriptors=[
                 gatt.Descriptor(
                     gatt.GATT_REPORT_REFERENCE_DESCRIPTOR,
-                    gatt.Attribute.READABLE,
+                    gatt.Attribute.READABLE | gatt.Attribute.READ_REQUIRES_ENCRYPTION,
                     bytes([report_id, 0x02]),  # (report ID, output report)
                 )
             ],
